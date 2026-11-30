@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SineEvren / CineVerse — Marvel, DC, Film Önerileri & Forum</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Sticky Top Navigation -->
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <button class="brand" id="brandBtn" type="button" aria-label="Home">
+        <span class="brand-logo" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 28 28" fill="none">
+            <rect x="2" y="4" width="24" height="20" rx="5" fill="url(#brandGrad)" />
+            <path d="M11 10L19 14L11 18V10Z" fill="#fff" />
+            <defs>
+              <linearGradient id="brandGrad" x1="2" y1="4" x2="26" y2="24" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#e62429" />
+                <stop offset="1" stop-color="#0476f2" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <strong data-i18n="brandName">SineEvren</strong>
+          <small data-i18n="brandTag">Marvel • DC • Film Topluluğu</small>
+        </span>
+      </button>
+
+      <nav class="nav-links" aria-label="Main navigation">
+        <button class="nav-btn active" data-view="discover" data-i18n="navDiscover" type="button">Keşfet</button>
+        <button class="nav-btn" data-view="universes" data-i18n="navUniverses" type="button">Marvel &amp; DC Rehberi</button>
+        <button class="nav-btn" data-view="movies" data-i18n="navMovies" type="button">Öneriler &amp; Özetler</button>
+        <button class="nav-btn" data-view="forum" data-i18n="navForum" type="button">Tartışma Forumu</button>
+        <button class="nav-btn nav-btn-admin hidden" id="adminNavBtn" data-view="admin" data-i18n="navAdmin" type="button">Admin</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <div class="search-box">
+          <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8" />
+            <path d="M21 21l-4.35-4.35" />
+          </svg>
+          <input id="globalSearchInput" type="search" data-i18n-placeholder="searchPlaceholder" placeholder="Film, karakter veya başlık ara..." />
+        </div>
+
+        <button class="pill-btn" id="openWatchlistBtn" type="button">
+          <span>★</span>
+          <span class="hide-sm" data-i18n="watchlistBtn">İzleme Listem</span>
+          <span class="count-badge" id="watchlistCountBadge">0</span>
+        </button>
+
+        <button class="pill-btn btn-primary" id="openAuthBtn" type="button" data-i18n="authLoginRegisterBtn">Giriş Yap / Kayıt Ol</button>
+
+        <button class="pill-btn profile-pill hidden" id="openProfileBtn" type="button">
+          <span class="avatar-dot" id="headerAvatar">S</span>
+          <span class="profile-meta hide-sm">
+            <strong id="headerUserName">Sinefil</strong>
+            <small id="headerUserBadge">Üye</small>
+          </span>
+        </button>
+
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button class="lang-btn active" data-lang="tr" type="button">TR</button>
+          <button class="lang-btn" data-lang="en" type="button">EN</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- VIEW 1: DISCOVER / HOME -->
+    <p id="startupStatus" role="status" data-i18n="startupStatus">Yükleniyor…</p>
+    <section id="view-home" class="view">
+      <div class="panel start-screen">
+        <h1 data-i18n="brandName">SineEvren</h1>
+        <p class="muted" data-i18n="homeIntro"></p>
+        <div class="start-actions">
+          <button class="btn btn-primary" type="button" data-jump-view="movies" data-i18n="homeExplore"></button>
+          <button class="btn btn-ghost" id="homeLogin" type="button" data-i18n="authLoginSubmit"></button>
+          <button class="btn btn-ghost" id="homeRegister" type="button" data-i18n="authRegisterSubmit"></button>
+        </div>
+      </div>
+    </section>
+    <section id="view-dashboard" class="view">
+      <div class="panel start-screen">
+        <h1 id="dashboardGreeting"></h1>
+        <div class="start-actions">
+          <button class="btn btn-primary" type="button" data-jump-view="movies" data-i18n="homeExplore"></button>
+          <button class="btn btn-ghost" type="button" data-jump-view="forum" data-i18n="navForum"></button>
+          <button class="btn btn-ghost" type="button" id="dashboardList" data-i18n="dashboardList"></button>
+          <button class="btn btn-ghost hidden" type="button" id="dashboardAdmin" data-jump-view="admin" data-i18n="navAdmin"></button>
+        </div>
+      </div>
+    </section>
+    <section id="view-discover" class="view">
+      <div class="hero-card">
+        <div class="hero-glow hero-glow-marvel" aria-hidden="true"></div>
+        <div class="hero-glow hero-glow-dc" aria-hidden="true"></div>
+        <div class="hero-content">
+          <span class="hero-pill" data-i18n="heroBadge">Süper Kahraman Evrenleri &amp; Sinema Topluluğu</span>
+          <h1 data-i18n="heroTitle">Evrenleri Keşfet, Filmleri Çözümle, Teorilerini Tartış.</h1>
+          <p class="hero-sub" data-i18n="heroSubtitle"></p>
+          <div class="hero-actions">
+            <button class="btn btn-primary" id="heroScrollQuizBtn" type="button" data-i18n="heroCtaRecommender">Bana Film Öner</button>
+            <button class="btn btn-secondary" data-jump-view="universes" type="button" data-i18n="heroCtaUniverses">Marvel &amp; DC Rehberine Git</button>
+            <button class="btn btn-ghost" data-jump-view="forum" type="button" data-i18n="heroCtaForum">Tartışmalara Katıl</button>
+          </div>
+        </div>
+        <div class="hero-stats">
+          <div class="stat-box">
+            <strong id="statMoviesCount">13</strong>
+            <span data-i18n="statMovies">Küratörlü Film &amp; Özet</span>
+          </div>
+          <div class="stat-box">
+            <strong>2</strong>
+            <span data-i18n="statUniverses">Detaylı Evren Rehberi</span>
+          </div>
+          <div class="stat-box">
+            <strong id="statThreadsCount">4</strong>
+            <span data-i18n="statThreads">Aktif Tartışma Başlığı</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Smart Movie Recommender Quiz -->
+      <section class="panel recommender-panel" id="recommenderPanel">
+        <div class="panel-header">
+          <div>
+            <h2 data-i18n="quickQuizTitle">Ne İzlesem? (Hızlı Öneri Sihirbazı)</h2>
+            <p class="muted" data-i18n="quickQuizSubtitle"></p>
+          </div>
+        </div>
+        <div class="quiz-controls">
+          <div class="quiz-group">
+            <label for="quizMoodSelect" data-i18n="moodLabel">Ruh Hali / Atmosfer</label>
+            <select id="quizMoodSelect" class="select-input">
+              <option value="all" data-i18n="moodAll">Fark Etmez</option>
+              <option value="epic" data-i18n="moodEpic">Epik Aksiyon</option>
+              <option value="dark" data-i18n="moodDark">Karanlık &amp; Suç</option>
+              <option value="cosmic" data-i18n="moodCosmic">Kozmik &amp; Eğlenceli</option>
+              <option value="mindbending" data-i18n="moodMind">Zihin Bükücü Bilim Kurgu</option>
+              <option value="emotional" data-i18n="moodEmotional">Duygusal &amp; Dramatik</option>
+            </select>
+          </div>
+          <div class="quiz-group">
+            <label for="quizUniverseSelect" data-i18n="universeLabel">Evren Tercihi</label>
+            <select id="quizUniverseSelect" class="select-input"></select>
+          </div>
+          <div class="quiz-action">
+            <button class="btn btn-gold" id="runRecommenderBtn" type="button" data-i18n="findMoviesBtn">Önerileri Getir</button>
+          </div>
+        </div>
+        <div class="rec-results-grid" id="recommenderResults"></div>
+      </section>
+
+      <!-- Trending & Top Picks Two-Column Preview -->
+      <div class="discover-split">
+        <section class="panel">
+          <div class="panel-header">
+            <h2 data-i18n="trendingThreadsTitle">Gündemdeki Tartışma Başlıkları</h2>
+            <button class="link-btn" data-jump-view="forum" type="button" data-i18n="viewAllForum">Tüm Foruma Git →</button>
+          </div>
+          <div class="mini-thread-list" id="discoverTrendingThreads"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2 data-i18n="topPicksTitle">Editörün Seçtikleri</h2>
+            <button class="link-btn" data-jump-view="movies" type="button" data-i18n="viewAllMovies">Tüm Filmleri Gör →</button>
+          </div>
+          <div class="mini-movie-list" id="discoverTopPicks"></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- VIEW 2: MARVEL & DC UNIVERSE GUIDES -->
+    <section id="view-universes" class="view">
+      <div class="section-head">
+        <h1 data-i18n="universesTitle">Marvel &amp; DC Evren Tanıtımları</h1>
+        <p class="muted" data-i18n="universesSubtitle"></p>
+      </div>
+
+      <div class="segmented-tabs" id="universeTabButtons">
+        <button class="seg-btn active" data-utab="marvel" type="button" data-i18n="tabMarvel">Marvel Evreni</button>
+        <button class="seg-btn" data-utab="dc" type="button" data-i18n="tabDc">DC Evreni</button>
+        <button class="seg-btn" data-utab="characters" type="button" data-i18n="tabCharacters">Marvel &amp; DC Karakterleri</button>
+        <button class="seg-btn" data-utab="compare" type="button" data-i18n="tabCompare">Marvel vs DC</button>
+      </div>
+
+      <div id="universeGuideContainer"></div>
+    </section>
+
+    <!-- VIEW 3: MOVIES & SPOILER-SAFE SUMMARIES -->
+    <section id="view-movies" class="view">
+      <div class="section-head">
+        <h1 data-i18n="moviesTitle">Film Önerileri &amp; Spoiler Korumalı Özetler</h1>
+        <p class="muted" data-i18n="moviesSubtitle"></p>
+      </div>
+
+      <div class="toolbar">
+        <div class="filter-pills" id="movieFilterPills"></div>
+
+        <div class="toolbar-right">
+          <select id="movieSortSelect" class="select-input compact">
+            <option value="rating" data-i18n="sortRating">Puana Göre</option>
+            <option value="year" data-i18n="sortYear">Yıla Göre</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="movies-grid" id="moviesGrid"></div>
+    </section>
+
+    <!-- VIEW 4: DISCUSSION FORUM (REDDIT / EKSI HYBRID) -->
+    <section id="view-forum" class="view">
+      <div class="section-head forum-head">
+        <div>
+          <h1 data-i18n="forumTitle">Tartışma Forumu</h1>
+          <p class="muted" data-i18n="forumSubtitle"></p>
+        </div>
+        <button class="btn btn-primary" id="openNewTopicBtn" type="button" data-i18n="newTopicBtn">+ Yeni Başlık Aç</button>
+      </div>
+
+      <!-- Forum List Container -->
+      <div id="forumListWrapper">
+        <div class="toolbar">
+          <div class="filter-pills" id="forumCategoryPills"></div>
+          <div class="toolbar-right">
+            <select id="forumSortSelect" class="select-input compact">
+              <option value="hot" data-i18n="sortHot">Popüler</option>
+              <option value="new" data-i18n="sortNew">En Yeni</option>
+              <option value="replies" data-i18n="sortMostReplied">En Çok Entry</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="threads-list" id="threadsList"></div>
+      </div>
+
+      <!-- Single Thread Detail View -->
+      <div id="threadDetailWrapper" class="hidden"></div>
+    </section>
+
+    <!-- VIEW 5: ADMIN MANAGEMENT HUB -->
+    <section id="view-admin" class="view">
+      <div class="section-head forum-head">
+        <div>
+          <h1 data-i18n="adminTitle">Admin Yönetim Merkezi</h1>
+          <p class="muted" data-i18n="adminSubtitle"></p>
+        </div>
+      </div>
+
+
+      <div id="adminWorkspace">
+        <div class="segmented-tabs" id="adminTabButtons">
+          <button class="seg-btn active" data-atab="add" type="button" data-i18n="adminTabAdd">+ Film Ekle / Düzenle</button>
+          <button class="seg-btn" data-atab="catalog" type="button" data-i18n="adminTabCatalog">Film Kataloğu</button>
+          <button class="seg-btn" data-atab="categories" type="button" data-i18n="adminTabCategories">Kategoriler &amp; Evrenler</button>
+          <button class="seg-btn" data-atab="moderation" type="button" data-i18n="adminTabModeration">Forum &amp; Yedekleme</button>
+        </div>
+
+        <div id="adminPanelContent"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MOVIE DETAIL & SPOILER SUMMARY MODAL -->
+  <div class="modal-backdrop hidden" id="movieModal" role="dialog" aria-modal="true">
+    <div class="modal-card modal-lg">
+      <button class="modal-close" data-close-modal="movieModal" type="button" aria-label="Close">✕</button>
+      <div id="movieModalBody"></div>
+    </div>
+  </div>
+
+  <!-- NEW TOPIC MODAL -->
+  <div class="modal-backdrop hidden" id="newTopicModal" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <button class="modal-close" data-close-modal="newTopicModal" type="button" aria-label="Close">✕</button>
+      <h2 data-i18n="newTopicModalTitle">Yeni Tartışma Başlığı Aç</h2>
+      <form id="newTopicForm" class="stack-form">
+        <div class="form-field">
+          <label for="topicTitleInput" data-i18n="topicTitleLabel">Başlık</label>
+          <input id="topicTitleInput" type="text" required data-i18n-placeholder="topicTitlePlaceholder" placeholder="Başlık yaz..." />
+        </div>
+        <div class="form-row">
+          <div class="form-field">
+            <label for="topicCategorySelect" data-i18n="topicCategoryLabel">Kategori</label>
+            <select id="topicCategorySelect" class="select-input"></select>
+          </div>
+          <div class="form-field">
+            <label for="topicMovieSelect" data-i18n="topicMovieLabel">İlgili Film (Opsiyonel)</label>
+            <select id="topicMovieSelect" class="select-input"></select>
+          </div>
+        </div>
+        <div class="form-field">
+          <label for="topicBodyInput" data-i18n="topicBodyLabel">İlk Entry (Açılış Yorumu)</label>
+          <textarea id="topicBodyInput" rows="4" required data-i18n-placeholder="topicBodyPlaceholder" placeholder="Düşüncelerini yaz..."></textarea>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="topicSpoilerCheck" />
+          <span data-i18n="markSpoilerLabel">Bu entry spoiler içeriyor</span>
+        </label>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="newTopicModal" data-i18n="cancelBtn">İptal</button>
+          <button type="submit" class="btn btn-primary" data-i18n="createTopicBtn">Başlığı Yayınla</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- CHARACTER DETAIL MODAL -->
+  <div class="modal-backdrop hidden" id="characterModal" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <button class="modal-close" data-close-modal="characterModal" type="button" aria-label="Close">✕</button>
+      <div id="characterModalBody"></div>
+    </div>
+  </div>
+
+  <!-- AUTH (LOGIN / REGISTER) MODAL -->
+  <div class="modal-backdrop hidden" id="authModal" role="dialog" aria-modal="true">
+    <div class="modal-card modal-sm">
+      <button class="modal-close" data-close-modal="authModal" type="button" aria-label="Close">✕</button>
+      <div class="segmented-tabs" id="authModalTabs" style="margin-bottom:14px">
+        <button class="seg-btn active" data-authtab="login" type="button" data-i18n="authLoginTab">Giriş Yap</button>
+        <button class="seg-btn" data-authtab="register" type="button" data-i18n="authRegisterTab">Kayıt Ol</button>
+      </div>
+
+      <form id="loginForm" class="stack-form">
+        <div class="form-field">
+          <label for="loginIdentInput" data-i18n="authUsernameOrEmail">Kullanıcı Adı veya E-posta</label>
+          <input id="loginIdentInput" type="text" required autocomplete="username" />
+        </div>
+        <div class="form-field">
+          <label for="loginPassInput" data-i18n="authPassword">Şifre</label>
+          <input id="loginPassInput" autocomplete="current-password" type="password" required placeholder="••••••" />
+        </div>
+        <button type="submit" class="btn btn-primary" data-i18n="authLoginSubmit">Giriş Yap</button>
+      </form>
+
+      <form id="registerForm" class="stack-form hidden">
+        <div class="form-field">
+          <label for="regUsernameInput" data-i18n="authUsername">Kullanıcı Adı</label>
+          <input id="regUsernameInput" type="text" maxlength="24" required placeholder="sinefil_mert" />
+        </div>
+        <div class="form-field">
+          <label for="regEmailInput" data-i18n="authEmail">E-posta</label>
+          <input id="regEmailInput" type="email" required placeholder="ornek@mail.com" />
+        </div>
+        <div class="form-field">
+          <label for="regPassInput" data-i18n="authPassword">Şifre</label>
+          <input id="regPassInput" autocomplete="new-password" type="password" minlength="8" maxlength="128" required placeholder="••••••" />
+        </div>
+        <div class="form-field">
+          <label for="regTeamSelect" data-i18n="profileTeamLabel">Taraf / Rozet</label>
+          <select id="regTeamSelect" class="select-input">
+            <option value="Sinefil" data-i18n="teamCinephile">Sinefil</option>
+            <option value="Team Marvel" data-i18n="teamMarvel">Team Marvel</option>
+            <option value="Team DC" data-i18n="teamDc">Team DC</option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn-secondary" data-i18n="authRegisterSubmit">Hesap Oluştur</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- PROFILE MODAL -->
+  <div class="modal-backdrop hidden" id="profileModal" role="dialog" aria-modal="true">
+    <div class="modal-card modal-sm">
+      <button class="modal-close" data-close-modal="profileModal" type="button" aria-label="Close">✕</button>
+      <h2 data-i18n="profileModalTitle">Hesabım</h2>
+      <p id="profileRoleSummary" class="muted" style="font-size:0.86rem;margin-top:4px"></p>
+      <form id="profileForm" class="stack-form">
+        <div class="form-field">
+          <label for="profileNameInput" data-i18n="profileNameLabel">Takma Ad (Nickname)</label>
+          <input id="profileNameInput" type="text" maxlength="24" required />
+        </div>
+        <div class="form-field">
+          <label for="profileTeamSelect" data-i18n="profileTeamLabel">Taraf / Rozet</label>
+          <select id="profileTeamSelect" class="select-input">
+            <option value="Sinefil" data-i18n="teamCinephile">Sinefil</option>
+            <option value="Team Marvel" data-i18n="teamMarvel">Team Marvel</option>
+            <option value="Team DC" data-i18n="teamDc">Team DC</option>
+          </select>
+        </div>
+        <div class="modal-footer split-footer" style="flex-wrap:wrap">
+          <button type="button" class="btn btn-danger-outline btn-sm" id="logoutBtn" data-i18n="authLogoutBtn">Çıkış Yap</button>
+          <div style="display:flex;gap:8px">
+            <button type="submit" class="btn btn-primary btn-sm" data-i18n="saveProfileBtn">Kaydet</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- WATCHLIST MODAL -->
+  <div class="modal-backdrop hidden" id="watchlistModal" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <button class="modal-close" data-close-modal="watchlistModal" type="button" aria-label="Close">✕</button>
+      <h2 data-i18n="watchlistModalTitle">İzleme Listem</h2>
+      <div id="watchlistModalBody"></div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION -->
+  <div class="toast hidden" id="toastBox" role="status" aria-live="polite"></div>
+
+  <script src="i18n.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1894 @@
+(function () {
+  "use strict";
+
+  const { POSTER_PRESETS, UNIVERSE_GUIDES, CHARACTERS } = window.APP_DATA;
+  let initialContent = { categories: [], movies: [], threads: [] };
+  const I18N = window.APP_I18N;
+  const state = {
+    lang: localStorage.getItem("sineverse_language") === "en" ? "en" : "tr",
+    user: null, watchlists: {}, customCategories: [], customMovies: [], movieOverrides: {},
+    deletedMovieIds: [], customThreads: [], customEntries: {}, deletedThreadIds: [],
+    deletedEntryIds: [], pinnedThreadIds: [], threadVotes: {}, entryVotes: {},
+    totalThreadVotes: {}, totalEntryVotes: {}
+  };
+  let pending = false;
+  let mutationVersion = 0;
+
+  let ui = {
+    activeView: "discover",
+    universeTab: "marvel",
+    charUniverseFilter: "all",
+    charAlignFilter: "all",
+    charQuery: "",
+    movieFilter: "all",
+    movieSort: "rating",
+    forumCategory: "all",
+    forumSort: "hot",
+    activeThreadId: null,
+    searchQuery: "",
+    adminTab: "add",
+    editingMovieId: null,
+    adminCatalogQuery: ""
+  };
+
+  function getCurrentUser() {
+    return state.user;
+  }
+
+  function startView() {
+    switchView(getCurrentUser() ? "dashboard" : "home");
+  }
+
+  async function refreshState() {
+    if (pending) return;
+    const version = mutationVersion;
+    const response = await fetch("/api/state", { cache: "no-store" });
+    if (!response.ok) throw new Error("serverError");
+    const data = await response.json();
+    if (!pending && version === mutationVersion) Object.assign(state, data);
+  }
+
+  async function api(path, body = {}) {
+    if (pending) return null;
+    pending = true;
+    mutationVersion += 1;
+    try {
+      const response = await fetch("/api/" + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        if (response.status === 401 && state.user) {
+          state.user = null;
+          updateHeader();
+          closeModal("profileModal");
+          startView();
+        }
+        showToast(t(result.error || "serverError"));
+        return null;
+      }
+      Object.assign(state, result.state);
+      updateHeader();
+      return result;
+    } catch {
+      showToast(t("serverError"));
+      return null;
+    } finally {
+      pending = false;
+    }
+  }
+
+  function action(name, body) {
+    return api("action/" + name, body);
+  }
+
+  function isAdmin() {
+    return getCurrentUser()?.role === "admin";
+  }
+
+  function requireAuth() {
+    if (getCurrentUser()) return true;
+    showToast(t("authLoginRequired"));
+    openAuthModal("login");
+    return false;
+  }
+
+  function getCurrentWatchlist() {
+    const u = getCurrentUser();
+    if (!u) return [];
+    if (!Array.isArray(state.watchlists[u.id])) state.watchlists[u.id] = [];
+    return state.watchlists[u.id];
+  }
+
+  function t(key) {
+    return (I18N[state.lang] && I18N[state.lang][key]) || I18N.tr[key] || key;
+  }
+
+  function loc(val) {
+    if (val == null) return "";
+    if (typeof val === "string") return val;
+    return val[state.lang] || val.tr || val.en || "";
+  }
+
+  function esc(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function formatEntriesLabel(count) {
+    return `${count} ${count === 1 ? t("entrySingular") : t("entriesCount")}`;
+  }
+
+  function formatDate(iso) {
+    try {
+      return new Intl.DateTimeFormat(state.lang === "tr" ? "tr-TR" : "en-US", {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit"
+      }).format(new Date(iso));
+    } catch {
+      return iso;
+    }
+  }
+
+  function showToast(msg) {
+    const box = document.getElementById("toastBox");
+    box.textContent = msg;
+    box.classList.remove("hidden");
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => box.classList.add("hidden"), 2600);
+  }
+
+  // ---------------- DYNAMIC DATA HELPERS ----------------
+  function getAllCategories() {
+    return [...initialContent.categories, ...state.customCategories];
+  }
+
+  function getCategoryMeta(catId) {
+    const found = getAllCategories().find((c) => c.id === catId);
+    if (found) return found;
+    if (catId === "recommendation") {
+      return { id: "recommendation", name: { tr: t("catRecommendation"), en: t("catRecommendation") }, color: "#f5b942" };
+    }
+    if (catId === "theory") {
+      return { id: "theory", name: { tr: t("catTheory"), en: t("catTheory") }, color: "#a855f7" };
+    }
+    return { id: catId, name: { tr: catId, en: catId }, color: "#98a2b8" };
+  }
+
+  function getCategoryBadgeHtml(catId) {
+    const meta = getCategoryMeta(catId);
+    const label = esc(loc(meta.name));
+    if (catId === "marvel") return `<span class="badge badge-marvel">${label}</span>`;
+    if (catId === "dc") return `<span class="badge badge-dc">${label}</span>`;
+    if (catId === "recommendation") return `<span class="badge badge-recommendation">${label}</span>`;
+    const c = esc(meta.color || "#8b5cf6");
+    return `<span class="badge" style="background:${c}26;color:${c};border:1px solid ${c}66">${label}</span>`;
+  }
+
+  function getAllMovies() {
+    const deleted = new Set(state.deletedMovieIds);
+    const seedMovies = initialContent.movies.filter((m) => !deleted.has(m.id)).map((m) =>
+      state.movieOverrides[m.id] ? { ...m, ...state.movieOverrides[m.id] } : m
+    );
+    const custom = state.customMovies.filter((m) => !deleted.has(m.id));
+    return [...custom, ...seedMovies];
+  }
+
+  function getPosterStyle(movie) {
+    if (movie.imageUrl && /^https?:\/\//i.test(movie.imageUrl.trim())) {
+      const safeUrl = movie.imageUrl.trim().replace(/["'()\s]/g, (ch) => encodeURIComponent(ch));
+      return `background: linear-gradient(to top, rgba(8,10,16,0.94) 5%, rgba(8,10,16,0.35) 100%), url(${esc(safeUrl)})`;
+    }
+    return `background: ${esc(movie.gradient || POSTER_PRESETS[0].gradient)}`;
+  }
+
+  function getAllThreads() {
+    const delThreads = new Set(state.deletedThreadIds);
+    const delEntries = new Set(state.deletedEntryIds);
+    const pinnedSet = new Set(state.pinnedThreadIds);
+
+    const normalize = (th) => {
+      const extra = state.customEntries[th.id] || [];
+      const entries = [...th.entries, ...extra].filter((e) => !delEntries.has(e.id));
+      return {
+        ...th,
+        entries,
+        isPinned: pinnedSet.has(th.id),
+        netVotes: th.votes + (state.totalThreadVotes[th.id] || 0)
+      };
+    };
+
+    const seed = initialContent.threads.filter((th) => !delThreads.has(th.id)).map(normalize);
+    const custom = state.customThreads.filter((th) => !delThreads.has(th.id)).map(normalize);
+    return [...custom, ...seed];
+  }
+
+  // ---------------- DYNAMIC CONTROLS & I18N ----------------
+  function applyI18n() {
+    document.documentElement.lang = state.lang;
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      el.textContent = t(el.getAttribute("data-i18n"));
+    });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+      el.setAttribute("placeholder", t(el.getAttribute("data-i18n-placeholder")));
+    });
+    document.querySelectorAll(".lang-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.lang === state.lang);
+    });
+    populateDynamicSelectors();
+  }
+
+  function populateDynamicSelectors() {
+    const cats = getAllCategories();
+
+    // Smart Recommender universe select
+    const quizUniv = document.getElementById("quizUniverseSelect");
+    const prevQuizVal = quizUniv.value || "all";
+    quizUniv.innerHTML =
+      `<option value="all">${esc(t("universeAll"))}</option>` +
+      cats.map((c) => `<option value="${esc(c.id)}">${esc(loc(c.name))}</option>`).join("");
+    quizUniv.value = Array.from(quizUniv.options).some((o) => o.value === prevQuizVal) ? prevQuizVal : "all";
+
+    // Movies filter pills
+    const moviePills = document.getElementById("movieFilterPills");
+    moviePills.innerHTML =
+      `<button class="chip ${ui.movieFilter === "all" ? "active" : ""}" data-ufilter="all" type="button">${esc(t("filterAll"))}</button>` +
+      cats
+        .map((c) => {
+          const isActive = ui.movieFilter === c.id;
+          const style = isActive ? `background:${esc(c.color)}2b;color:#fff;border-color:${esc(c.color)}` : "";
+          return `<button class="chip ${isActive ? "active" : ""}" style="${style}" data-ufilter="${esc(c.id)}" type="button">${esc(loc(c.name))}</button>`;
+        })
+        .join("") +
+      `<button class="chip chip-gold ${ui.movieFilter === "saved" ? "active" : ""}" data-ufilter="saved" type="button">★ ${esc(t("filterSaved"))}</button>`;
+
+    // Forum category pills
+    const forumPills = document.getElementById("forumCategoryPills");
+    const extraForumCats = [
+      ...cats,
+      { id: "recommendation", name: { tr: t("catRecommendation"), en: t("catRecommendation") }, color: "#f5b942" },
+      { id: "theory", name: { tr: t("catTheory"), en: t("catTheory") }, color: "#a855f7" }
+    ];
+    forumPills.innerHTML =
+      `<button class="chip ${ui.forumCategory === "all" ? "active" : ""}" data-fcat="all" type="button">${esc(t("catAll"))}</button>` +
+      extraForumCats
+        .map((c) => {
+          const isActive = ui.forumCategory === c.id;
+          const style = isActive ? `background:${esc(c.color)}2b;color:#fff;border-color:${esc(c.color)}` : "";
+          return `<button class="chip ${isActive ? "active" : ""}" style="${style}" data-fcat="${esc(c.id)}" type="button">${esc(loc(c.name))}</button>`;
+        })
+        .join("");
+
+    // New Topic modal category select
+    const topicCatSel = document.getElementById("topicCategorySelect");
+    if (topicCatSel) {
+      const prev = topicCatSel.value;
+      topicCatSel.innerHTML = extraForumCats
+        .map((c) => `<option value="${esc(c.id)}">${esc(loc(c.name))}</option>`)
+        .join("");
+      if (prev && Array.from(topicCatSel.options).some((o) => o.value === prev)) {
+        topicCatSel.value = prev;
+      }
+    }
+  }
+
+  function updateHeader() {
+    const user = getCurrentUser();
+    const wl = getCurrentWatchlist();
+    document.getElementById("watchlistCountBadge").textContent = String(wl.length);
+    document.getElementById("openAuthBtn").classList.toggle("hidden", Boolean(user));
+    document.getElementById("openProfileBtn").classList.toggle("hidden", !user);
+    document.getElementById("adminNavBtn").classList.toggle("hidden", !isAdmin());
+
+    if (user) {
+      document.getElementById("headerUserName").textContent = user.username;
+      document.getElementById("headerUserBadge").textContent =
+        user.role === "admin" ? t("roleAdminBadge") : user.badge;
+      document.getElementById("headerAvatar").textContent = (user.username[0] || "S").toUpperCase();
+    }
+
+    document.getElementById("statMoviesCount").textContent = String(getAllMovies().length);
+    document.getElementById("statThreadsCount").textContent = String(getAllThreads().length);
+  }
+
+  function switchView(viewName) {
+    if (viewName === "admin" && !isAdmin()) {
+      showToast(t("adminOnlyWarning"));
+      if (!getCurrentUser()) openAuthModal("login");
+      return;
+    }
+    if (viewName === "dashboard" && !getCurrentUser()) viewName = "home";
+    ui.activeView = viewName;
+    document.querySelectorAll(".view").forEach((v) => {
+      v.classList.toggle("active", v.id === `view-${viewName}`);
+    });
+    document.querySelectorAll(".nav-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.view === viewName);
+    });
+    if (viewName === "forum" && ui.activeThreadId) {
+      openThreadDetail(ui.activeThreadId);
+    } else if (viewName === "forum") {
+      renderForumList();
+    } else if (viewName === "movies") {
+      renderMoviesGrid();
+    } else if (viewName === "universes") {
+      renderUniverseGuide();
+    } else if (viewName === "admin") {
+      renderAdminView();
+    } else if (viewName === "dashboard") {
+      document.getElementById("dashboardGreeting").textContent = t("dashboardGreeting").replace("{name}", getCurrentUser().username);
+      document.getElementById("dashboardAdmin").classList.toggle("hidden", !isAdmin());
+    } else if (viewName === "discover") {
+      renderDiscover();
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  // ---------------- DISCOVER & SMART RECOMMENDER ----------------
+  function renderDiscover() {
+    runRecommender();
+
+    const threads = getAllThreads()
+      .slice()
+      .sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || b.netVotes - a.netVotes)
+      .slice(0, 4);
+
+    const trendEl = document.getElementById("discoverTrendingThreads");
+    trendEl.innerHTML = threads
+      .map((th) => {
+        return `
+          <div class="mini-item" data-open-thread="${esc(th.id)}">
+            <div class="mini-item-main">
+              <h4>${th.isPinned ? "📌 " : ""}${esc(loc(th.title))}</h4>
+              <div class="mini-item-meta">
+                ${getCategoryBadgeHtml(th.category)}
+                <span>▲ ${th.netVotes}</span>
+                <span>💬 ${esc(formatEntriesLabel(th.entries.length))}</span>
+              </div>
+            </div>
+            <span>→</span>
+          </div>
+        `;
+      })
+      .join("");
+
+    const topMovies = getAllMovies()
+      .slice()
+      .sort((a, b) => b.rating - a.rating)
+      .slice(0, 4);
+
+    const picksEl = document.getElementById("discoverTopPicks");
+    picksEl.innerHTML = topMovies
+      .map((m) => {
+        return `
+          <div class="mini-item" data-open-movie="${esc(m.id)}">
+            <div class="mini-item-main">
+              <h4>${esc(m.title)} (${m.year})</h4>
+              <div class="mini-item-meta">
+                ${getCategoryBadgeHtml(m.universe)}
+                <span>★ ${Number(m.rating).toFixed(1)}</span>
+                <span>${m.duration} ${esc(t("minutes"))}</span>
+              </div>
+            </div>
+            <span>→</span>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  function runRecommender() {
+    const mood = document.getElementById("quizMoodSelect").value;
+    const univ = document.getElementById("quizUniverseSelect").value;
+
+    const scored = getAllMovies()
+      .map((movie) => {
+        let score = Number(movie.rating) * 8;
+        if (univ !== "all") {
+          if (movie.universe === univ) score += 35;
+          else score -= 45;
+        }
+        if (mood !== "all") {
+          if (Array.isArray(movie.moods) && movie.moods.includes(mood)) score += 30;
+          else score -= 15;
+        }
+        const matchPct = Math.max(62, Math.min(99, Math.round(score * 0.72)));
+        return { movie, score, matchPct };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
+
+    const grid = document.getElementById("recommenderResults");
+    grid.innerHTML = scored
+      .map(({ movie, matchPct }) => {
+        return `
+          <article class="rec-card">
+            <div class="rec-banner" style="${getPosterStyle(movie)}">
+              <span class="badge badge-gold">${esc(movie.badge || loc(getCategoryMeta(movie.universe).name))}</span>
+              <span class="match-pill">${matchPct}% ${esc(t("matchScore"))}</span>
+            </div>
+            <div class="rec-body">
+              <h3>${esc(movie.title)} <span class="muted">(${movie.year})</span></h3>
+              <p class="muted" style="font-size:0.84rem">${esc(loc(movie.tagline))}</p>
+              <div class="why-box">
+                <strong>${esc(t("whyWatch"))}</strong><br/>
+                ${esc(loc(movie.whyWatch) || loc(movie.premise))}
+              </div>
+              <div class="movie-card-actions" style="margin-top:auto">
+                <button class="btn btn-ghost btn-sm" data-open-movie="${esc(movie.id)}" type="button">${esc(t("readSummaryBtn"))}</button>
+                <button class="btn btn-secondary btn-sm" data-discuss-movie="${esc(movie.id)}" type="button">${esc(t("discussMovieBtn"))}</button>
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  // ---------------- MARVEL & DC UNIVERSE GUIDES & CHARACTERS ----------------
+  function getAlignmentBadgeHtml(align) {
+    if (align === "villain") return `<span class="badge badge-marvel">${esc(t("charVillain"))}</span>`;
+    if (align === "antihero") return `<span class="badge badge-gold">${esc(t("charAntihero"))}</span>`;
+    return `<span class="badge badge-dc">${esc(t("charHero"))}</span>`;
+  }
+
+  function renderCharacterCardHtml(c) {
+    const initials = c.name
+      .split(" ")
+      .map((w) => w[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase();
+    return `
+      <article class="character-card" data-open-char="${esc(c.id)}">
+        <div class="character-banner" style="background:${esc(c.gradient)}">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span class="character-crest">${esc(initials)}</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${getCategoryBadgeHtml(c.universe)}
+              ${getAlignmentBadgeHtml(c.alignment)}
+            </div>
+          </div>
+          <div>
+            <h3 style="font-size:1.22rem;margin-bottom:2px">${esc(c.name)}</h3>
+            <small style="color:rgba(255,255,255,0.85)">${esc(c.realName)} • ${esc(loc(c.role))}</small>
+          </div>
+        </div>
+        <div class="character-body">
+          <p class="muted" style="font-size:0.86rem;margin:0">${esc(loc(c.origin))}</p>
+          <div class="character-quote">"${esc(loc(c.quote))}"</div>
+          <div class="genre-row" style="margin-top:auto">
+            ${loc(c.powers)
+              .slice(0, 2)
+              .map((p) => `<span class="genre-tag">${esc(p)}</span>`)
+              .join("")}
+          </div>
+          <span class="link-btn" style="text-align:left;padding:0;font-size:0.82rem">${esc(t("charInspectBtn"))}</span>
+        </div>
+      </article>
+    `;
+  }
+
+  function openCharacterModal(charId) {
+    const c = CHARACTERS.find((item) => item.id === charId);
+    if (!c) return;
+    const allMovies = getAllMovies();
+    const body = document.getElementById("characterModalBody");
+    body.innerHTML = `
+      <div class="modal-banner" style="background:${esc(c.gradient)}">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+          ${getCategoryBadgeHtml(c.universe)}
+          ${getAlignmentBadgeHtml(c.alignment)}
+        </div>
+        <h2 style="font-size:1.75rem;margin-bottom:4px">${esc(c.name)}</h2>
+        <p style="color:rgba(255,255,255,0.88);margin:0">${esc(t("charRealName"))} <strong>${esc(c.realName)}</strong> • ${esc(loc(c.role))}</p>
+      </div>
+
+      <div class="character-quote" style="margin-bottom:16px;font-size:0.95rem">"${esc(loc(c.quote))}"</div>
+
+      <div class="modal-section">
+        <h4>${esc(t("charOriginTitle"))}</h4>
+        <p style="margin:0">${esc(loc(c.origin))}</p>
+      </div>
+
+      <div class="modal-section">
+        <h4>${esc(t("charPowersTitle"))}</h4>
+        <div class="genre-row">
+          ${loc(c.powers)
+            .map((p) => `<span class="genre-tag">⚡ ${esc(p)}</span>`)
+            .join("")}
+        </div>
+      </div>
+
+      <div class="modal-section" style="margin-bottom:0">
+        <h4>${esc(t("charFilmsTitle"))}</h4>
+        <div class="genre-row">
+          ${c.notableFilms
+            .map((ref) => {
+              const linked = allMovies.find((m) => m.id === ref);
+              return linked
+                ? `<button class="chip active" data-open-movie="${esc(linked.id)}" type="button">🎬 ${esc(linked.title)}</button>`
+                : `<span class="genre-tag">🎬 ${esc(ref)}</span>`;
+            })
+            .join("")}
+        </div>
+      </div>
+    `;
+    openModal("characterModal");
+  }
+
+  function renderUniverseGuide() {
+    const container = document.getElementById("universeGuideContainer");
+    document.querySelectorAll("#universeTabButtons .seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.utab === ui.universeTab);
+    });
+
+    if (ui.universeTab === "characters") {
+      const q = ui.charQuery.trim().toLowerCase();
+      const filteredChars = CHARACTERS.filter((c) => {
+        if (ui.charUniverseFilter !== "all" && c.universe !== ui.charUniverseFilter) return false;
+        if (ui.charAlignFilter !== "all" && c.alignment !== ui.charAlignFilter) return false;
+        if (q) {
+          const hay = `${c.name} ${c.realName} ${loc(c.role)} ${loc(c.origin)}`.toLowerCase();
+          return hay.includes(q);
+        }
+        return true;
+      });
+
+      container.innerHTML = `
+        <div class="toolbar">
+          <div class="filter-pills">
+            <button class="chip ${ui.charUniverseFilter === "all" ? "active" : ""}" data-char-univ="all" type="button">${esc(t("charFilterAll"))}</button>
+            <button class="chip chip-marvel ${ui.charUniverseFilter === "marvel" ? "active" : ""}" data-char-univ="marvel" type="button">Marvel (${CHARACTERS.filter((c) => c.universe === "marvel").length})</button>
+            <button class="chip chip-dc ${ui.charUniverseFilter === "dc" ? "active" : ""}" data-char-univ="dc" type="button">DC (${CHARACTERS.filter((c) => c.universe === "dc").length})</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <select id="charAlignSelect" class="select-input compact">
+              <option value="all" ${ui.charAlignFilter === "all" ? "selected" : ""}>${esc(t("charAlignAll"))}</option>
+              <option value="hero" ${ui.charAlignFilter === "hero" ? "selected" : ""}>${esc(t("charHero"))}</option>
+              <option value="antihero" ${ui.charAlignFilter === "antihero" ? "selected" : ""}>${esc(t("charAntihero"))}</option>
+              <option value="villain" ${ui.charAlignFilter === "villain" ? "selected" : ""}>${esc(t("charVillain"))}</option>
+            </select>
+            <input id="charSearchInput" type="search" class="select-input compact" value="${esc(ui.charQuery)}" placeholder="${esc(t("searchPlaceholder"))}" />
+          </div>
+        </div>
+        <div class="chars-showcase-grid">
+          ${filteredChars.map(renderCharacterCardHtml).join("")}
+        </div>
+      `;
+
+      document.querySelectorAll("[data-char-univ]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          ui.charUniverseFilter = btn.dataset.charUniv;
+          renderUniverseGuide();
+        });
+      });
+      document.getElementById("charAlignSelect").addEventListener("change", (e) => {
+        ui.charAlignFilter = e.target.value;
+        renderUniverseGuide();
+      });
+      document.getElementById("charSearchInput").addEventListener("input", (e) => {
+        ui.charQuery = e.target.value;
+        renderUniverseGuide();
+      });
+      return;
+    }
+
+    if (ui.universeTab === "compare") {
+      const rows = UNIVERSE_GUIDES.comparison
+        .map(
+          (row) => `
+            <tr>
+              <td><strong>${esc(loc(row.aspect))}</strong></td>
+              <td>${esc(loc(row.marvel))}</td>
+              <td>${esc(loc(row.dc))}</td>
+            </tr>
+          `
+        )
+        .join("");
+
+      container.innerHTML = `
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th>${state.lang === "tr" ? "Kriter" : "Aspect"}</th>
+              <th style="color:#ff7a7d">Marvel (MCU)</th>
+              <th style="color:#6ab0ff">DC (Elseworlds &amp; DCU)</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      `;
+      return;
+    }
+
+    const key = ui.universeTab;
+    const guide = UNIVERSE_GUIDES[key];
+
+    container.innerHTML = `
+      <div class="guide-hero ${key}">
+        <span class="badge ${key === "marvel" ? "badge-marvel" : "badge-dc"}" style="margin-bottom:10px">${key.toUpperCase()}</span>
+        <h2 style="font-size:1.65rem;margin-bottom:6px">${esc(loc(guide.title))}</h2>
+        <p style="color:#d6deef;font-weight:500;margin-bottom:10px">${esc(loc(guide.tagline))}</p>
+        <p class="muted" style="max-width:80ch;margin-bottom:0">${esc(loc(guide.overview))}</p>
+      </div>
+
+      <div class="guide-grid">
+        <div class="panel" style="margin-bottom:0">
+          <h3 style="margin-bottom:14px">${esc(t("phasesTitle"))}</h3>
+          <div class="phase-list">
+            ${guide.phases
+              .map(
+                (p) => `
+                  <div class="phase-card">
+                    <h4 style="margin-bottom:5px">${esc(p.name)}</h4>
+                    <p class="muted" style="font-size:0.88rem;margin:0">${esc(loc(p.desc))}</p>
+                  </div>
+                `
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div class="panel" style="margin-bottom:0">
+          <h3 style="margin-bottom:14px">${esc(t("starterOrderTitle"))}</h3>
+          <div class="order-list">
+            ${loc(guide.starterOrder)
+              .map((item) => `<div class="order-item">${esc(item)}</div>`)
+              .join("")}
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header" style="margin-bottom:14px">
+          <h3>${esc(t("charactersTitle"))}</h3>
+          <button class="link-btn" id="jumpAllCharsBtn" type="button">${esc(t("tabCharacters"))} →</button>
+        </div>
+        <div class="chars-showcase-grid">
+          ${CHARACTERS.filter((c) => c.universe === key).map(renderCharacterCardHtml).join("")}
+        </div>
+      </div>
+    `;
+
+    document.getElementById("jumpAllCharsBtn").addEventListener("click", () => {
+      ui.universeTab = "characters";
+      ui.charUniverseFilter = key;
+      renderUniverseGuide();
+    });
+  }
+
+  // ---------------- MOVIES & SPOILER-SAFE SUMMARIES ----------------
+  function renderMoviesGrid() {
+    populateDynamicSelectors();
+
+    const q = ui.searchQuery.trim().toLowerCase();
+    const wl = getCurrentWatchlist();
+    let list = getAllMovies().filter((m) => {
+      if (ui.movieFilter === "saved" && !wl.includes(m.id)) return false;
+      if (ui.movieFilter !== "all" && ui.movieFilter !== "saved" && m.universe !== ui.movieFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = [
+          m.title,
+          m.director,
+          loc(m.premise),
+          loc(getCategoryMeta(m.universe).name),
+          ...(m.keyCharacters || [])
+        ]
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
+    });
+
+    list.sort((a, b) => (ui.movieSort === "year" ? b.year - a.year : b.rating - a.rating));
+
+    const grid = document.getElementById("moviesGrid");
+    if (!list.length) {
+      grid.innerHTML = `<div class="panel"><p class="muted">${esc(t("noMoviesFound"))}</p></div>`;
+      return;
+    }
+
+    grid.innerHTML = list
+      .map((m) => {
+        const isSaved = wl.includes(m.id);
+        const genres = Array.isArray(loc(m.genres)) ? loc(m.genres) : [];
+        return `
+          <article class="movie-card">
+            <div class="movie-poster" style="${getPosterStyle(m)}">
+              <div class="poster-top">
+                ${getCategoryBadgeHtml(m.universe)}
+                <span class="rating-pill">★ ${Number(m.rating).toFixed(1)}</span>
+              </div>
+              <div class="poster-title-wrap">
+                <h3>${esc(m.title)}</h3>
+                <small>${m.year} • ${m.duration} ${esc(t("minutes"))} • ${esc(m.director)}</small>
+              </div>
+            </div>
+            <div class="movie-card-body">
+              <div class="genre-row">
+                ${genres.map((g) => `<span class="genre-tag">${esc(g)}</span>`).join("")}
+              </div>
+              <p class="movie-premise">${esc(loc(m.premise))}</p>
+              <div class="movie-card-actions">
+                <button class="btn btn-primary btn-sm" data-open-movie="${esc(m.id)}" type="button">${esc(t("readSummaryBtn"))}</button>
+                <button class="btn btn-ghost btn-sm" data-discuss-movie="${esc(m.id)}" type="button">💬 ${esc(t("discussMovieBtn"))}</button>
+                <button class="btn ${isSaved ? "btn-gold" : "btn-ghost"} btn-sm" data-toggle-save="${esc(m.id)}" type="button">
+                  ${isSaved ? "★ " + esc(t("savedBtn")) : "☆ " + esc(t("saveBtn"))}
+                </button>
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  function openMovieModal(movieId) {
+    const m = getAllMovies().find((item) => item.id === movieId);
+    if (!m) return;
+    const isSaved = getCurrentWatchlist().includes(m.id);
+    const body = document.getElementById("movieModalBody");
+
+    body.innerHTML = `
+      <div class="modal-banner" style="${getPosterStyle(m)}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+          ${getCategoryBadgeHtml(m.universe)}
+          <span class="rating-pill">★ ${Number(m.rating).toFixed(1)} / 10</span>
+        </div>
+        <h2 style="font-size:1.7rem;margin-bottom:4px">${esc(m.title)} (${m.year})</h2>
+        <p style="color:rgba(255,255,255,0.86);margin:0">${esc(m.director)} • ${m.duration} ${esc(t("minutes"))} ${loc(m.tagline) ? `• <em>"${esc(loc(m.tagline))}"</em>` : ""}</p>
+      </div>
+
+      <div class="modal-section">
+        <h4>${esc(t("modalPremise"))}</h4>
+        <p style="margin:0">${esc(loc(m.premise))}</p>
+      </div>
+
+      ${m.trailerId && /^[A-Za-z0-9_-]{11}$/.test(m.trailerId) ? `
+        <div class="modal-section">
+          <h4>${esc(t("trailer"))}</h4>
+          <iframe class="movie-trailer" src="https://www.youtube-nocookie.com/embed/${m.trailerId}"
+            title="${esc(t("trailer"))}" loading="lazy" allowfullscreen></iframe>
+          <a class="link-btn" href="${esc(m.trailerUrl)}" target="_blank" rel="noopener noreferrer">YouTube</a>
+        </div>` : ""}
+      <div class="modal-section spoiler-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+          <h4 style="margin:0;color:#fca5a5">⚠ ${esc(t("modalSpoilerTitle"))}</h4>
+          <button class="btn btn-danger-outline btn-sm" id="toggleSpoilerSummaryBtn" type="button">${esc(t("modalSpoilerReveal"))}</button>
+        </div>
+        <p class="muted" id="spoilerWarnText" style="font-size:0.86rem;margin:0">${esc(t("modalSpoilerWarn"))}</p>
+        <p id="spoilerFullText" class="hidden" style="margin-top:10px;margin-bottom:0">${esc(loc(m.spoilerSummary))}</p>
+      </div>
+
+      <div class="form-row">
+        <div class="modal-section">
+          <h4>${esc(t("modalUniverseImpact"))}</h4>
+          <p style="font-size:0.88rem;margin:0">${esc(loc(m.universeImpact) || "-")}</p>
+        </div>
+        <div class="modal-section">
+          <h4>${esc(t("modalWatchNote"))}</h4>
+          <p style="font-size:0.88rem;margin:0">${esc(loc(m.watchOrderNote) || "-")}</p>
+        </div>
+      </div>
+
+      <div class="modal-section">
+        <h4>${esc(t("modalCharacters"))}</h4>
+        <div class="genre-row">
+          ${(m.keyCharacters || []).map((c) => `<span class="genre-tag">${esc(c)}</span>`).join("")}
+        </div>
+      </div>
+
+      <div class="modal-footer split-footer">
+        <button class="btn ${isSaved ? "btn-gold" : "btn-ghost"}" id="modalSaveToggleBtn" type="button">
+          ${isSaved ? "★ " + esc(t("savedBtn")) : "☆ " + esc(t("saveBtn"))}
+        </button>
+        <button class="btn btn-primary" id="modalDiscussBtn" type="button">💬 ${esc(t("modalStartDiscussion"))}</button>
+      </div>
+    `;
+
+    document.getElementById("toggleSpoilerSummaryBtn").addEventListener("click", (e) => {
+      const full = document.getElementById("spoilerFullText");
+      const warn = document.getElementById("spoilerWarnText");
+      const isHidden = full.classList.contains("hidden");
+      full.classList.toggle("hidden", !isHidden);
+      warn.classList.toggle("hidden", isHidden);
+      e.target.textContent = isHidden ? t("modalSpoilerHide") : t("modalSpoilerReveal");
+    });
+
+    document.getElementById("modalSaveToggleBtn").addEventListener("click", async () => {
+      if (await toggleWatchlist(m.id)) openMovieModal(m.id);
+    });
+
+    document.getElementById("modalDiscussBtn").addEventListener("click", () => {
+      closeModal("movieModal");
+      jumpToMovieDiscussion(m.id);
+    });
+
+    openModal("movieModal");
+  }
+
+  async function toggleWatchlist(movieId) {
+    if (!requireAuth()) return false;
+    const saved = !getCurrentWatchlist().includes(movieId);
+    if (!(await action("watch", { id: movieId, saved }))) return false;
+    showToast(t(saved ? "toastSaved" : "toastRemoved"));
+    if (ui.activeView === "movies") renderMoviesGrid();
+    return true;
+  }
+
+  function jumpToMovieDiscussion(movieId) {
+    const matching = getAllThreads().find((th) => th.movieId === movieId);
+    switchView("forum");
+    if (matching) {
+      openThreadDetail(matching.id);
+    } else {
+      openNewTopicModal(movieId);
+    }
+  }
+
+  // ---------------- FORUM (REDDIT + EKSI HYBRID) ----------------
+  function renderForumList() {
+    ui.activeThreadId = null;
+    populateDynamicSelectors();
+    document.getElementById("forumListWrapper").classList.remove("hidden");
+    document.getElementById("threadDetailWrapper").classList.add("hidden");
+
+    const q = ui.searchQuery.trim().toLowerCase();
+    let threads = getAllThreads().filter((th) => {
+      if (ui.forumCategory !== "all" && th.category !== ui.forumCategory) return false;
+      if (q) {
+        const hay = [loc(th.title), ...th.entries.map((e) => `${e.author} ${loc(e.text)}`)]
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
+    });
+
+    threads.sort((a, b) => {
+      if (a.isPinned !== b.isPinned) return Number(b.isPinned) - Number(a.isPinned);
+      if (ui.forumSort === "new") return new Date(b.createdAt) - new Date(a.createdAt);
+      if (ui.forumSort === "replies") return b.entries.length - a.entries.length;
+      return b.netVotes + b.entries.length * 2 - (a.netVotes + a.entries.length * 2);
+    });
+
+    const listEl = document.getElementById("threadsList");
+    if (!threads.length) {
+      listEl.innerHTML = `<div class="panel"><p class="muted">${esc(t("noThreadsFound"))}</p></div>`;
+      return;
+    }
+
+    const allMovies = getAllMovies();
+    listEl.innerHTML = threads
+      .map((th) => {
+        const myVote = state.threadVotes[th.id] || 0;
+        const firstEntry = th.entries[0];
+        const linkedMovie = th.movieId ? allMovies.find((m) => m.id === th.movieId) : null;
+        return `
+          <article class="thread-card ${th.isPinned ? "pinned" : ""}">
+            <div class="vote-box">
+              <button class="vote-btn ${myVote === 1 ? "voted-up" : ""}" data-vote-thread="${esc(th.id)}" data-dir="1" type="button" aria-label="Upvote">▲</button>
+              <span class="vote-count">${th.netVotes}</span>
+              <button class="vote-btn" data-vote-thread="${esc(th.id)}" data-dir="-1" type="button" aria-label="Downvote">▼</button>
+            </div>
+            <div class="thread-main">
+              <div class="thread-meta-top">
+                ${th.isPinned ? `<span class="badge badge-gold">📌 ${esc(t("pinnedBadge"))}</span>` : ""}
+                ${getCategoryBadgeHtml(th.category)}
+                ${th.isSpoiler ? `<span class="badge badge-spoiler">${esc(t("spoilerTag"))}</span>` : ""}
+                ${linkedMovie ? `<span class="genre-tag">🎬 ${esc(linkedMovie.title)}</span>` : ""}
+                <span>• ${esc(firstEntry ? firstEntry.author : "Anon")}</span>
+                <span>• ${esc(formatDate(th.createdAt))}</span>
+              </div>
+              <button class="thread-title-btn" data-open-thread="${esc(th.id)}" type="button">${esc(loc(th.title))}</button>
+              <p class="thread-preview">${esc(firstEntry ? loc(firstEntry.text).slice(0, 175) + (loc(firstEntry.text).length > 175 ? "..." : "") : "")}</p>
+              <div class="thread-footer">
+                <button class="link-btn" data-open-thread="${esc(th.id)}" type="button">💬 ${esc(formatEntriesLabel(th.entries.length))}</button>
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  function openThreadDetail(threadId) {
+    const th = getAllThreads().find((item) => item.id === threadId);
+    if (!th) {
+      renderForumList();
+      return;
+    }
+    ui.activeThreadId = threadId;
+    document.getElementById("forumListWrapper").classList.add("hidden");
+    const detail = document.getElementById("threadDetailWrapper");
+    detail.classList.remove("hidden");
+
+    const linkedMovie = th.movieId ? getAllMovies().find((m) => m.id === th.movieId) : null;
+    const myVote = state.threadVotes[th.id] || 0;
+
+    detail.innerHTML = `
+      <div style="margin-bottom:14px">
+        <button class="btn btn-ghost btn-sm" id="backToForumBtn" type="button">${esc(t("backToForum"))}</button>
+      </div>
+
+      <div class="thread-detail-header">
+        <div class="thread-meta-top" style="margin-bottom:10px">
+          ${th.isPinned ? `<span class="badge badge-gold">📌 ${esc(t("pinnedBadge"))}</span>` : ""}
+          ${getCategoryBadgeHtml(th.category)}
+          ${th.isSpoiler ? `<span class="badge badge-spoiler">${esc(t("spoilerTag"))}</span>` : ""}
+          ${linkedMovie ? `<button class="chip" data-open-movie="${esc(linkedMovie.id)}" type="button">🎬 ${esc(t("linkedMoviePrefix"))} ${esc(linkedMovie.title)}</button>` : ""}
+          <span>${esc(formatDate(th.createdAt))}</span>
+        </div>
+        <h2 style="font-size:1.55rem;margin-bottom:12px">${esc(loc(th.title))}</h2>
+        <div style="display:flex;align-items:center;gap:12px">
+          <button class="btn btn-ghost btn-sm ${myVote === 1 ? "voted-up" : ""}" data-vote-thread="${esc(th.id)}" data-dir="1" type="button">▲ ${th.netVotes}</button>
+          <span class="muted" style="font-size:0.86rem">💬 ${esc(formatEntriesLabel(th.entries.length))}</span>
+        </div>
+      </div>
+
+      <div class="entries-stack">
+        ${th.entries
+          .map((entry, idx) => {
+            const entryBonus = state.entryVotes[entry.id] || 0;
+            const totalEntryVotes = (entry.votes || 0) + (state.totalEntryVotes[entry.id] || 0);
+            const bodyHtml = entry.isSpoiler
+              ? `<div class="spoiler-shield locked" data-unlock-spoiler="true">
+                   <span class="spoiler-overlay-hint">⚠ ${esc(t("spoilerBlurNote"))}</span>
+                   <div class="entry-body spoiler-text">${esc(loc(entry.text))}</div>
+                 </div>`
+              : `<div class="entry-body">${esc(loc(entry.text))}</div>`;
+
+            return `
+              <article class="entry-card">
+                <div class="entry-header">
+                  <div>
+                    <span class="entry-number">#${idx + 1}</span>
+                    <span class="entry-author">${esc(entry.author)}</span>
+                    <span class="badge ${entry.badge === "Team Marvel" ? "badge-marvel" : entry.badge === "Team DC" ? "badge-dc" : "badge-gold"}" style="margin-left:6px">${esc(entry.badge || "Sinefil")}</span>
+                  </div>
+                  <span class="muted">${esc(formatDate(entry.createdAt))}</span>
+                </div>
+                ${bodyHtml}
+                <div class="entry-footer">
+                  <button class="btn btn-ghost btn-sm ${entryBonus === 1 ? "voted-up" : ""}" data-vote-entry="${esc(entry.id)}" type="button">
+                    👍 ${totalEntryVotes}
+                  </button>
+                </div>
+              </article>
+            `;
+          })
+          .join("")}
+      </div>
+
+      <div class="panel">
+        <h3 style="margin-bottom:10px">${esc(t("addEntryTitle"))}</h3>
+        <form id="addEntryForm" class="stack-form">
+          <textarea id="newEntryTextarea" rows="3" required placeholder="${esc(t("addEntryPlaceholder"))}"></textarea>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+            <label class="checkbox-row">
+              <input type="checkbox" id="newEntrySpoilerCheck" />
+              <span>${esc(t("markSpoilerLabel"))}</span>
+            </label>
+            <button class="btn btn-primary" type="submit">${esc(t("submitEntryBtn"))}</button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    document.getElementById("backToForumBtn").addEventListener("click", renderForumList);
+    document.getElementById("addEntryForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!requireAuth()) return;
+      const text = document.getElementById("newEntryTextarea").value.trim();
+      if (!text) {
+        showToast(t("validationEntry"));
+        return;
+      }
+      const isSpoiler = document.getElementById("newEntrySpoilerCheck").checked;
+      if (!(await action("entry", { id: threadId, text, isSpoiler }))) return;
+      showToast(t("toastEntryAdded"));
+      openThreadDetail(threadId);
+    });
+  }
+
+  async function voteThread(threadId, dir) {
+    if (!requireAuth()) return;
+    const value = state.threadVotes[threadId] === dir ? 0 : dir;
+    if (await action("threadVote", { id: threadId, value })) switchView(ui.activeView);
+  }
+
+  async function voteEntry(entryId) {
+    if (!requireAuth()) return;
+    const value = state.entryVotes[entryId] === 1 ? 0 : 1;
+    if (await action("entryVote", { id: entryId, value })) switchView(ui.activeView);
+  }
+
+  // ---------------- ADMIN MANAGEMENT HUB (ADMIN ONLY) ----------------
+  function renderAdminView() {
+    if (!isAdmin()) return;
+
+    document.querySelectorAll("#adminTabButtons .seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.atab === ui.adminTab);
+    });
+
+    const container = document.getElementById("adminPanelContent");
+    if (ui.adminTab === "add") renderAdminMovieForm(container);
+    else if (ui.adminTab === "catalog") renderAdminCatalog(container);
+    else if (ui.adminTab === "categories") renderAdminCategories(container);
+    else renderAdminModeration(container);
+  }
+
+  function renderAdminMovieForm(container) {
+    const editing = ui.editingMovieId ? getAllMovies().find((m) => m.id === ui.editingMovieId) : null;
+    const cats = getAllCategories();
+    const moodChoices = [
+      { id: "epic", label: t("moodEpic") },
+      { id: "dark", label: t("moodDark") },
+      { id: "cosmic", label: t("moodCosmic") },
+      { id: "mindbending", label: t("moodMind") },
+      { id: "emotional", label: t("moodEmotional") }
+    ];
+
+    const val = (obj, fallback = "") => {
+      if (!obj) return fallback;
+      if (typeof obj === "string") return obj;
+      return obj.tr || obj.en || fallback;
+    };
+    const valEn = (obj) => (obj && typeof obj === "object" && obj.en ? obj.en : "");
+    const genresStr = editing
+      ? (Array.isArray(editing.genres?.tr) ? editing.genres.tr : Array.isArray(editing.genres) ? editing.genres : []).join(", ")
+      : "";
+
+    container.innerHTML = `
+      <div class="panel">
+        ${
+          editing
+            ? `<div class="admin-banner-edit">
+                 <span>✏️ <strong>${esc(t("adminEditingBanner"))}</strong> ${esc(editing.title)}</span>
+                 <button class="btn btn-ghost btn-sm" id="cancelEditMovieBtn" type="button">${esc(t("adminCancelEdit"))}</button>
+               </div>`
+            : ""
+        }
+        <form id="adminMovieForm" class="stack-form">
+          <div class="form-row">
+            <div class="form-field">
+              <label for="admTitle">${esc(t("fieldTitle"))}</label>
+              <input id="admTitle" type="text" required value="${esc(editing ? editing.title : "")}" placeholder="Örn: Blade Runner 2049" />
+            </div>
+            <div class="form-field">
+              <label for="admCategory">${esc(t("fieldCategory"))}</label>
+              <select id="admCategory" class="select-input">
+                ${cats
+                  .map(
+                    (c) =>
+                      `<option value="${esc(c.id)}" ${editing && editing.universe === c.id ? "selected" : ""}>${esc(loc(c.name))}</option>`
+                  )
+                  .join("")}
+              </select>
+            </div>
+          </div>
+
+          <div class="admin-grid-3">
+            <div class="form-field">
+              <label for="admYear">${esc(t("fieldYear"))}</label>
+              <input id="admYear" type="number" min="1920" max="2035" value="${esc(editing ? editing.year : 2024)}" />
+            </div>
+            <div class="form-field">
+              <label for="admDuration">${esc(t("fieldDuration"))}</label>
+              <input id="admDuration" type="number" min="1" max="500" value="${esc(editing ? editing.duration : 135)}" />
+            </div>
+            <div class="form-field">
+              <label for="admRating">${esc(t("fieldRating"))}</label>
+              <input id="admRating" type="number" step="0.1" min="1" max="10" value="${esc(editing ? editing.rating : 8.2)}" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-field">
+              <label for="admDirector">${esc(t("fieldDirector"))}</label>
+              <input id="admDirector" type="text" value="${esc(editing ? editing.director : "")}" placeholder="Denis Villeneuve" />
+            </div>
+            <div class="form-field">
+              <label for="admBadge">${esc(t("fieldBadge"))}</label>
+              <input id="admBadge" type="text" value="${esc(editing ? editing.badge : "")}" placeholder="Bilim Kurgu • Klasik" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-field">
+              <label for="admGradient">${esc(t("fieldGradient"))}</label>
+              <select id="admGradient" class="select-input">
+                ${POSTER_PRESETS.map(
+                  (p) =>
+                    `<option value="${esc(p.gradient)}" ${editing && editing.gradient === p.gradient ? "selected" : ""}>${esc(p.label)}</option>`
+                ).join("")}
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="admImageUrl">${esc(t("fieldImageUrl"))}</label>
+              <input id="admImageUrl" type="url" value="${esc(editing?.imageUrl || "")}" placeholder="https://..." />
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label for="admTrailerUrl">${esc(t("trailer"))} (YouTube)</label>
+            <input id="admTrailerUrl" type="url" value="${esc(editing?.trailerUrl || "")}" placeholder="https://www.youtube.com/watch?v=..." />
+          </div>
+
+          <div class="form-field">
+            <label>${esc(t("fieldMoods"))}</label>
+            <div class="admin-check-grid">
+              ${moodChoices
+                .map(
+                  (mc) => `
+                    <label class="admin-check-pill">
+                      <input type="checkbox" name="admMoods" value="${esc(mc.id)}" ${editing?.moods?.includes(mc.id) ? "checked" : ""} />
+                      <span>${esc(mc.label)}</span>
+                    </label>
+                  `
+                )
+                .join("")}
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-field">
+              <label for="admGenres">${esc(t("fieldGenres"))}</label>
+              <input id="admGenres" type="text" value="${esc(genresStr)}" placeholder="Bilim Kurgu, Noir, Gizem" />
+            </div>
+            <div class="form-field">
+              <label for="admChars">${esc(t("fieldCharacters"))}</label>
+              <input id="admChars" type="text" value="${esc((editing?.keyCharacters || []).join(", "))}" placeholder="K, Rick Deckard, Joi" />
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label for="admTagline">${esc(t("fieldTagline"))}</label>
+            <input id="admTagline" type="text" value="${esc(val(editing?.tagline))}" />
+          </div>
+
+          <div class="form-field">
+            <label for="admPremise">${esc(t("fieldPremise"))}</label>
+            <textarea id="admPremise" rows="2" required>${esc(val(editing?.premise))}</textarea>
+          </div>
+
+          <div class="form-field">
+            <label for="admSpoiler">${esc(t("fieldSpoiler"))}</label>
+            <textarea id="admSpoiler" rows="4" required>${esc(val(editing?.spoilerSummary))}</textarea>
+          </div>
+
+          <div class="admin-grid-3">
+            <div class="form-field">
+              <label for="admWhy">${esc(t("fieldWhyWatch"))}</label>
+              <input id="admWhy" type="text" value="${esc(val(editing?.whyWatch))}" />
+            </div>
+            <div class="form-field">
+              <label for="admImpact">${esc(t("fieldImpact"))}</label>
+              <input id="admImpact" type="text" value="${esc(val(editing?.universeImpact))}" />
+            </div>
+            <div class="form-field">
+              <label for="admWatchNote">${esc(t("fieldWatchNote"))}</label>
+              <input id="admWatchNote" type="text" value="${esc(val(editing?.watchOrderNote))}" />
+            </div>
+          </div>
+
+          <details class="modal-section" style="margin-bottom:0">
+            <summary style="cursor:pointer;font-weight:600;color:var(--muted)">🌐 ${esc(t("fieldEnOptional"))}</summary>
+            <div class="stack-form" style="margin-top:12px">
+              <div class="form-field">
+                <label for="admPremiseEn">Premise (EN)</label>
+                <textarea id="admPremiseEn" rows="2">${esc(valEn(editing?.premise))}</textarea>
+              </div>
+              <div class="form-field">
+                <label for="admSpoilerEn">Spoiler Summary (EN)</label>
+                <textarea id="admSpoilerEn" rows="3">${esc(valEn(editing?.spoilerSummary))}</textarea>
+              </div>
+              <div class="form-field">
+                <label for="admWhyEn">Why Watch? (EN)</label>
+                <input id="admWhyEn" type="text" value="${esc(valEn(editing?.whyWatch))}" />
+              </div>
+            </div>
+          </details>
+
+          <div class="modal-footer">
+            <button class="btn btn-primary" type="submit">${esc(editing ? t("updateMovieBtn") : t("saveMovieBtn"))}</button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    const cancelBtn = document.getElementById("cancelEditMovieBtn");
+    if (cancelBtn) {
+      cancelBtn.addEventListener("click", () => {
+        ui.editingMovieId = null;
+        renderAdminMovieForm(container);
+      });
+    }
+
+    document.getElementById("adminMovieForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const title = document.getElementById("admTitle").value.trim();
+      const premiseMain = document.getElementById("admPremise").value.trim();
+      const spoilerMain = document.getElementById("admSpoiler").value.trim();
+      if (!title || !premiseMain || !spoilerMain) return;
+
+      const selectedMoods = Array.from(document.querySelectorAll('input[name="admMoods"]:checked')).map((el) => el.value);
+      const genresArr = document
+        .getElementById("admGenres")
+        .value.split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const charsArr = document
+        .getElementById("admChars")
+        .value.split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const premiseEn = document.getElementById("admPremiseEn").value.trim() || premiseMain;
+      const spoilerEn = document.getElementById("admSpoilerEn").value.trim() || spoilerMain;
+      const whyMain = document.getElementById("admWhy").value.trim();
+      const whyEn = document.getElementById("admWhyEn").value.trim() || whyMain;
+      const taglineMain = document.getElementById("admTagline").value.trim();
+      const impactMain = document.getElementById("admImpact").value.trim();
+      const watchNoteMain = document.getElementById("admWatchNote").value.trim();
+      const catId = document.getElementById("admCategory").value;
+
+      const payload = {
+        trailerUrl: document.getElementById("admTrailerUrl").value.trim(),
+        title,
+        universe: catId,
+        year: Number(document.getElementById("admYear").value) || 2024,
+        duration: Number(document.getElementById("admDuration").value) || 120,
+        rating: Math.min(10, Math.max(1, Number(document.getElementById("admRating").value) || 7.5)),
+        moods: selectedMoods.length ? selectedMoods : ["epic"],
+        director: document.getElementById("admDirector").value.trim() || "—",
+        gradient: document.getElementById("admGradient").value,
+        imageUrl: document.getElementById("admImageUrl").value.trim(),
+        badge: document.getElementById("admBadge").value.trim() || loc(getCategoryMeta(catId).name),
+        genres: { tr: genresArr.length ? genresArr : ["Sinema"], en: genresArr.length ? genresArr : ["Cinema"] },
+        tagline: { tr: taglineMain, en: taglineMain },
+        premise: { tr: premiseMain, en: premiseEn },
+        spoilerSummary: { tr: spoilerMain, en: spoilerEn },
+        universeImpact: { tr: impactMain, en: impactMain },
+        watchOrderNote: { tr: watchNoteMain, en: watchNoteMain },
+        keyCharacters: charsArr,
+        whyWatch: { tr: whyMain, en: whyEn }
+      };
+
+      if (!(await action("movie", { id: editing?.id || "", movie: payload }))) return;
+      ui.editingMovieId = null;
+      showToast(t(editing ? "toastMovieUpdated" : "toastMovieSaved"));
+      populateDynamicSelectors();
+      ui.adminTab = "catalog";
+      renderAdminView();
+    });
+  }
+
+  function renderAdminCatalog(container) {
+    const q = ui.adminCatalogQuery.trim().toLowerCase();
+    const movies = getAllMovies().filter((m) => !q || m.title.toLowerCase().includes(q) || m.director.toLowerCase().includes(q));
+
+    container.innerHTML = `
+      <div class="panel">
+        <div class="toolbar">
+          <input id="adminCatalogSearch" type="search" class="select-input" style="max-width:300px" value="${esc(ui.adminCatalogQuery)}" placeholder="${esc(t("searchPlaceholder"))}" />
+          <button class="btn btn-primary btn-sm" id="adminQuickAddBtn" type="button">${esc(t("adminTabAdd"))}</button>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Film</th>
+                <th>Kategori</th>
+                <th>Yıl</th>
+                <th>Puan</th>
+                <th>İşlemler</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${movies
+                .map(
+                  (m) => `
+                    <tr>
+                      <td><strong>${esc(m.title)}</strong><br/><small class="muted">${esc(m.director)}</small></td>
+                      <td>${getCategoryBadgeHtml(m.universe)}</td>
+                      <td>${m.year}</td>
+                      <td>★ ${Number(m.rating).toFixed(1)}</td>
+                      <td>
+                        <div style="display:flex;gap:6px;flex-wrap:wrap">
+                          <button class="btn btn-ghost btn-sm" data-open-movie="${esc(m.id)}" type="button">👁</button>
+                          <button class="btn btn-secondary btn-sm" data-adm-edit-movie="${esc(m.id)}" type="button">${esc(t("editBtn"))}</button>
+                          <button class="btn btn-danger-outline btn-sm" data-adm-del-movie="${esc(m.id)}" type="button">${esc(t("deleteBtn"))}</button>
+                        </div>
+                      </td>
+                    </tr>
+                  `
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("adminCatalogSearch").addEventListener("input", (e) => {
+      ui.adminCatalogQuery = e.target.value;
+      renderAdminCatalog(container);
+    });
+    document.getElementById("adminQuickAddBtn").addEventListener("click", () => {
+      ui.editingMovieId = null;
+      ui.adminTab = "add";
+      renderAdminView();
+    });
+  }
+
+  function renderAdminCategories(container) {
+    const cats = getAllCategories();
+    const movies = getAllMovies();
+
+    container.innerHTML = `
+      <div class="guide-grid">
+        <div class="panel" style="margin-bottom:0">
+          <h3 style="margin-bottom:12px">${esc(t("addCategoryBtn"))}</h3>
+          <form id="adminCategoryForm" class="stack-form">
+            <div class="form-field">
+              <label for="catNameTrInput">${esc(t("catNameTr"))}</label>
+              <input id="catNameTrInput" type="text" required placeholder="Örn: Star Wars / Türk Sineması / Korku" />
+            </div>
+            <div class="form-field">
+              <label for="catNameEnInput">${esc(t("catNameEn"))}</label>
+              <input id="catNameEnInput" type="text" placeholder="Optional English Name" />
+            </div>
+            <div class="form-field">
+              <label for="catColorInput">${esc(t("catColor"))}</label>
+              <input id="catColorInput" type="color" value="#10b981" />
+            </div>
+            <button class="btn btn-primary" type="submit">${esc(t("addCategoryBtn"))}</button>
+          </form>
+        </div>
+
+        <div class="panel" style="margin-bottom:0">
+          <h3 style="margin-bottom:12px">${esc(t("adminTabCategories"))}</h3>
+          <div class="mini-thread-list">
+            ${cats
+              .map((c) => {
+                const count = movies.filter((m) => m.universe === c.id).length;
+                return `
+                  <div class="mini-item" style="cursor:default">
+                    <div>
+                      <span class="color-dot" style="background:${esc(c.color)}"></span>
+                      <strong>${esc(loc(c.name))}</strong>
+                      <span class="badge ${c.isSystem ? "badge-cinema" : "badge-gold"}" style="margin-left:6px">${esc(c.isSystem ? t("systemCatLabel") : t("customCatLabel"))}</span>
+                      <div class="muted" style="font-size:0.78rem;margin-top:2px">${count} film</div>
+                    </div>
+                    ${
+                      c.isSystem
+                        ? ""
+                        : `<button class="btn btn-danger-outline btn-sm" data-adm-del-cat="${esc(c.id)}" type="button">${esc(t("deleteBtn"))}</button>`
+                    }
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("adminCategoryForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const nameTr = document.getElementById("catNameTrInput").value.trim();
+      const nameEn = document.getElementById("catNameEnInput").value.trim() || nameTr;
+      const color = document.getElementById("catColorInput").value || "#10b981";
+      if (!nameTr) return;
+      if (!(await action("category", { name: { tr: nameTr, en: nameEn }, color }))) return;
+      populateDynamicSelectors();
+      showToast(t("toastCategoryAdded"));
+      renderAdminCategories(container);
+    });
+  }
+
+  function renderAdminModeration(container) {
+    const threads = getAllThreads();
+
+    container.innerHTML = `
+      <div class="panel">
+        <h3 style="margin-bottom:6px">${esc(t("backupTitle"))}</h3>
+        <p class="muted" style="font-size:0.88rem;margin-bottom:14px">${esc(t("backupDesc"))}</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <button class="btn btn-gold btn-sm" id="exportJsonBtn" type="button">⬇ ${esc(t("exportJsonBtn"))}</button>
+          <label class="btn btn-ghost btn-sm" style="cursor:pointer">
+            ⬆ ${esc(t("importJsonBtn"))}
+            <input id="importJsonInput" type="file" accept="application/json" class="hidden" />
+          </label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3 style="margin-bottom:14px">${esc(t("forumTitle"))} (${threads.length})</h3>
+        <div class="entries-stack">
+          ${threads
+            .map(
+              (th) => `
+                <div class="entry-card">
+                  <div class="entry-header" style="flex-wrap:wrap">
+                    <div>
+                      ${th.isPinned ? `<span class="badge badge-gold">📌 ${esc(t("pinnedBadge"))}</span>` : ""}
+                      ${getCategoryBadgeHtml(th.category)}
+                      <strong style="margin-left:6px">${esc(loc(th.title))}</strong>
+                      <span class="muted" style="margin-left:8px">(${esc(formatEntriesLabel(th.entries.length))})</span>
+                    </div>
+                    <div style="display:flex;gap:6px">
+                      <button class="btn btn-ghost btn-sm" data-adm-pin-thread="${esc(th.id)}" type="button">${esc(th.isPinned ? t("unpinThread") : t("pinThread"))}</button>
+                      <button class="btn btn-danger-outline btn-sm" data-adm-del-thread="${esc(th.id)}" type="button">${esc(t("deleteBtn"))}</button>
+                    </div>
+                  </div>
+                  <details style="margin-top:8px">
+                    <summary class="muted" style="cursor:pointer;font-size:0.82rem">Entry'leri yönet (${th.entries.length})</summary>
+                    <div style="display:grid;gap:8px;margin-top:10px">
+                      ${th.entries
+                        .map(
+                          (en, idx) => `
+                            <div class="mini-item" style="cursor:default">
+                              <div style="font-size:0.83rem">
+                                <strong>#${idx + 1} ${esc(en.author)}:</strong> ${esc(loc(en.text).slice(0, 120))}
+                              </div>
+                              <button class="btn btn-danger-outline btn-sm" data-adm-del-entry="${esc(en.id)}" type="button">✕</button>
+                            </div>
+                          `
+                        )
+                        .join("")}
+                    </div>
+                  </details>
+                </div>
+              `
+            )
+            .join("")}
+        </div>
+      </div>
+    `;
+
+    document.getElementById("exportJsonBtn").addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify(Object.fromEntries(
+        ["customCategories", "customMovies", "movieOverrides", "deletedMovieIds"].map(key => [key, state[key]])
+      ), null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `sineverse-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(t("toastExportDone"));
+    });
+
+    document.getElementById("importJsonInput").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      e.target.value = "";
+      if (!file || !window.confirm(t("confirmCatalogImport"))) return;
+      try {
+        if (file.size > 2000000) throw new Error("invalidData");
+        const content = JSON.parse(await file.text());
+        if (!(await action("importCatalog", content))) return;
+        applyI18n();
+        showToast(t("toastImportDone"));
+        renderAdminView();
+      } catch {
+        showToast(t("toastImportError"));
+      }
+    });
+  }
+
+  // ---------------- MODALS ----------------
+  function openModal(id) {
+    document.getElementById(id).classList.remove("hidden");
+  }
+
+  function closeModal(id) {
+    document.getElementById(id).classList.add("hidden");
+  }
+
+  function openAuthModal(tab = "login") {
+    document.querySelectorAll("#authModalTabs .seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.authtab === tab);
+    });
+    document.getElementById("loginForm").classList.toggle("hidden", tab !== "login");
+    document.getElementById("registerForm").classList.toggle("hidden", tab !== "register");
+    openModal("authModal");
+  }
+
+  function openNewTopicModal(preselectedMovieId = "") {
+    if (!requireAuth()) return;
+    populateDynamicSelectors();
+    const select = document.getElementById("topicMovieSelect");
+    const movies = getAllMovies();
+    select.innerHTML =
+      `<option value="">${esc(t("topicMovieNone"))}</option>` +
+      movies.map((m) => `<option value="${esc(m.id)}">${esc(m.title)} (${m.year})</option>`).join("");
+
+    if (preselectedMovieId) {
+      select.value = preselectedMovieId;
+      const movie = movies.find((m) => m.id === preselectedMovieId);
+      if (movie) {
+        const catSel = document.getElementById("topicCategorySelect");
+        if (Array.from(catSel.options).some((o) => o.value === movie.universe)) {
+          catSel.value = movie.universe;
+        }
+      }
+    }
+    openModal("newTopicModal");
+  }
+
+  function openWatchlistModal() {
+    if (!requireAuth()) return;
+    const body = document.getElementById("watchlistModalBody");
+    const wl = getCurrentWatchlist();
+    const savedMovies = getAllMovies().filter((m) => wl.includes(m.id));
+    if (!savedMovies.length) {
+      body.innerHTML = `<p class="muted" style="margin-top:12px">${esc(t("watchlistEmpty"))}</p>`;
+    } else {
+      body.innerHTML =
+        `<div class="mini-movie-list" style="margin-top:14px">` +
+        savedMovies
+          .map(
+            (m) => `
+              <div class="mini-item">
+                <div class="mini-item-main" data-open-movie="${esc(m.id)}" style="cursor:pointer;flex:1">
+                  <h4>${esc(m.title)} (${m.year})</h4>
+                  <div class="mini-item-meta">
+                    ${getCategoryBadgeHtml(m.universe)}
+                    <span>★ ${Number(m.rating).toFixed(1)}</span>
+                  </div>
+                </div>
+                <button class="btn btn-danger-outline btn-sm" data-remove-wl="${esc(m.id)}" type="button">✕</button>
+              </div>
+            `
+          )
+          .join("") +
+        `</div>`;
+    }
+    openModal("watchlistModal");
+  }
+
+  // ---------------- EVENT WIRING ----------------
+  function bindEvents() {
+    document.getElementById("brandBtn").addEventListener("click", startView);
+    document.getElementById("homeLogin").addEventListener("click", () => openAuthModal("login"));
+    document.getElementById("homeRegister").addEventListener("click", () => openAuthModal("register"));
+    document.getElementById("dashboardList").addEventListener("click", openWatchlistModal);
+
+    document.querySelectorAll(".nav-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await refreshState();
+          updateHeader();
+          populateDynamicSelectors();
+        } catch {
+          showToast(t("serverError"));
+        }
+        switchView(btn.dataset.view);
+      });
+    });
+
+    document.querySelectorAll("[data-jump-view]").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.jumpView));
+    });
+
+    document.getElementById("heroScrollQuizBtn").addEventListener("click", () => {
+      document.getElementById("recommenderPanel").scrollIntoView({ behavior: "smooth" });
+    });
+
+    document.getElementById("runRecommenderBtn").addEventListener("click", runRecommender);
+
+    document.querySelectorAll(".lang-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.lang = btn.dataset.lang;
+        localStorage.setItem("sineverse_language", state.lang);
+        applyI18n();
+        updateHeader();
+        switchView(ui.activeView);
+      });
+    });
+
+    document.getElementById("globalSearchInput").addEventListener("input", (e) => {
+      ui.searchQuery = e.target.value;
+      if (ui.activeView === "movies") renderMoviesGrid();
+      else if (ui.activeView === "forum" && !ui.activeThreadId) renderForumList();
+    });
+
+    document.getElementById("globalSearchInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && ui.searchQuery.trim() && !["movies", "forum"].includes(ui.activeView)) {
+        switchView("movies");
+      }
+    });
+
+    document.querySelectorAll("#universeTabButtons .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.universeTab = btn.dataset.utab;
+        renderUniverseGuide();
+      });
+    });
+
+    document.getElementById("movieFilterPills").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-ufilter]");
+      if (!btn) return;
+      ui.movieFilter = btn.dataset.ufilter;
+      renderMoviesGrid();
+    });
+
+    document.getElementById("movieSortSelect").addEventListener("change", (e) => {
+      ui.movieSort = e.target.value;
+      renderMoviesGrid();
+    });
+
+    document.getElementById("forumCategoryPills").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-fcat]");
+      if (!btn) return;
+      ui.forumCategory = btn.dataset.fcat;
+      renderForumList();
+    });
+
+    document.getElementById("forumSortSelect").addEventListener("change", (e) => {
+      ui.forumSort = e.target.value;
+      renderForumList();
+    });
+
+    document.getElementById("openNewTopicBtn").addEventListener("click", () => openNewTopicModal());
+
+    document.getElementById("newTopicForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!requireAuth()) return;
+      const title = document.getElementById("topicTitleInput").value.trim();
+      const body = document.getElementById("topicBodyInput").value.trim();
+      if (!title || !body) {
+        showToast(t("validationTopic"));
+        return;
+      }
+      const category = document.getElementById("topicCategorySelect").value;
+      const movieId = document.getElementById("topicMovieSelect").value || null;
+      const isSpoiler = document.getElementById("topicSpoilerCheck").checked;
+      const result = await action("thread", { title, text: body, category, movieId, isSpoiler });
+      if (!result) return;
+      e.target.reset();
+      closeModal("newTopicModal");
+      showToast(t("toastTopicCreated"));
+      switchView("forum");
+      openThreadDetail(result.id);
+    });
+
+    // Admin tab & lock controls
+    document.querySelectorAll("#adminTabButtons .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.adminTab = btn.dataset.atab;
+        if (ui.adminTab !== "add") ui.editingMovieId = null;
+        renderAdminView();
+      });
+    });
+
+    // Auth modal & profile controls
+    document.getElementById("openAuthBtn").addEventListener("click", () => openAuthModal("login"));
+
+    document.querySelectorAll("#authModalTabs .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => openAuthModal(btn.dataset.authtab));
+    });
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const ident = document.getElementById("loginIdentInput").value.trim();
+      const password = document.getElementById("loginPassInput").value;
+      if (!(await api("login", { ident, password }))) return;
+      e.target.reset();
+      closeModal("authModal");
+      startView();
+    });
+
+    document.getElementById("registerForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const username = document.getElementById("regUsernameInput").value.trim();
+      const email = document.getElementById("regEmailInput").value.trim();
+      const password = document.getElementById("regPassInput").value;
+      const badge = document.getElementById("regTeamSelect").value;
+      if (!(await api("register", { username, email, password, badge }))) return;
+      e.target.reset();
+      closeModal("authModal");
+      startView();
+    });
+
+    document.getElementById("openProfileBtn").addEventListener("click", () => {
+      const user = getCurrentUser();
+      if (!user) return openAuthModal("login");
+      document.getElementById("profileNameInput").value = user.username;
+      document.getElementById("profileTeamSelect").value = user.badge;
+      document.getElementById("profileRoleSummary").textContent = `${user.email} • ${
+        user.role === "admin" ? t("roleAdminBadge") : t("roleMemberBadge")
+      }`;
+      openModal("profileModal");
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      if (!(await api("logout"))) return;
+      closeModal("profileModal");
+      showToast(t("authLoggedOut"));
+      startView();
+    });
+
+    document.getElementById("profileForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const username = document.getElementById("profileNameInput").value.trim();
+      const badge = document.getElementById("profileTeamSelect").value;
+      if (!(await api("profile", { username, badge }))) return;
+      closeModal("profileModal");
+      showToast(t("toastProfileUpdated"));
+      if (ui.activeView === "dashboard") startView();
+    });
+
+    document.getElementById("openWatchlistBtn").addEventListener("click", openWatchlistModal);
+
+    // Close modals
+    document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+      btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+    });
+    document.querySelectorAll(".modal-backdrop").forEach((bd) => {
+      bd.addEventListener("click", (e) => {
+        if (e.target === bd) bd.classList.add("hidden");
+      });
+    });
+
+    // Global delegated clicks
+    document.addEventListener("click", async (e) => {
+      const openMovieBtn = e.target.closest("[data-open-movie]");
+      if (openMovieBtn) {
+        closeModal("watchlistModal");
+        closeModal("characterModal");
+        openMovieModal(openMovieBtn.dataset.openMovie);
+        return;
+      }
+
+      const openCharBtn = e.target.closest("[data-open-char]");
+      if (openCharBtn) {
+        openCharacterModal(openCharBtn.dataset.openChar);
+        return;
+      }
+
+      const discussBtn = e.target.closest("[data-discuss-movie]");
+      if (discussBtn) {
+        jumpToMovieDiscussion(discussBtn.dataset.discussMovie);
+        return;
+      }
+
+      const toggleSaveBtn = e.target.closest("[data-toggle-save]");
+      if (toggleSaveBtn) {
+        toggleWatchlist(toggleSaveBtn.dataset.toggleSave);
+        return;
+      }
+
+      const removeWlBtn = e.target.closest("[data-remove-wl]");
+      if (removeWlBtn) {
+        if (await toggleWatchlist(removeWlBtn.dataset.removeWl)) openWatchlistModal();
+        return;
+      }
+
+      const openThreadBtn = e.target.closest("[data-open-thread]");
+      if (openThreadBtn) {
+        const tid = openThreadBtn.dataset.openThread;
+        if (ui.activeView !== "forum") switchView("forum");
+        openThreadDetail(tid);
+        return;
+      }
+
+      const voteThreadBtn = e.target.closest("[data-vote-thread]");
+      if (voteThreadBtn) {
+        voteThread(voteThreadBtn.dataset.voteThread, Number(voteThreadBtn.dataset.dir));
+        return;
+      }
+
+      const voteEntryBtn = e.target.closest("[data-vote-entry]");
+      if (voteEntryBtn) {
+        voteEntry(voteEntryBtn.dataset.voteEntry);
+        return;
+      }
+
+      const spoilerShield = e.target.closest("[data-unlock-spoiler]");
+      if (spoilerShield) {
+        spoilerShield.classList.toggle("locked");
+        return;
+      }
+
+      // Admin actions (strictly Admin-only)
+      const editMovieBtn = e.target.closest("[data-adm-edit-movie]");
+      if (editMovieBtn) {
+        if (!isAdmin()) return;
+        ui.editingMovieId = editMovieBtn.dataset.admEditMovie;
+        ui.adminTab = "add";
+        renderAdminView();
+        return;
+      }
+
+      const delMovieBtn = e.target.closest("[data-adm-del-movie]");
+      if (delMovieBtn) {
+        if (!isAdmin()) return;
+        if (!window.confirm(t("confirmDeleteMovie"))) return;
+        const mid = delMovieBtn.dataset.admDelMovie;
+        if (!(await action("deleteMovie", { id: mid }))) return;
+        showToast(t("toastMovieDeleted"));
+        renderAdminView();
+        return;
+      }
+
+      const delCatBtn = e.target.closest("[data-adm-del-cat]");
+      if (delCatBtn) {
+        if (!isAdmin()) return;
+        const cid = delCatBtn.dataset.admDelCat;
+        if (getAllMovies().some((m) => m.universe === cid)) {
+          showToast(t("catInUseWarn"));
+          return;
+        }
+        if (!(await action("deleteCategory", { id: cid }))) return;
+        if (ui.movieFilter === cid) ui.movieFilter = "all";
+        populateDynamicSelectors();
+        showToast(t("toastCategoryDeleted"));
+        renderAdminView();
+        return;
+      }
+
+      const pinThreadBtn = e.target.closest("[data-adm-pin-thread]");
+      if (pinThreadBtn) {
+        if (!isAdmin()) return;
+        const tid = pinThreadBtn.dataset.admPinThread;
+        if (!(await action("pinThread", { id: tid }))) return;
+        showToast(t("toastPinUpdated"));
+        renderAdminView();
+        return;
+      }
+
+      const delThreadBtn = e.target.closest("[data-adm-del-thread]");
+      if (delThreadBtn) {
+        if (!isAdmin()) return;
+        const tid = delThreadBtn.dataset.admDelThread;
+        if (!(await action("deleteThread", { id: tid }))) return;
+        showToast(t("toastThreadDeleted"));
+        renderAdminView();
+        return;
+      }
+
+      const delEntryBtn = e.target.closest("[data-adm-del-entry]");
+      if (delEntryBtn) {
+        if (!isAdmin()) return;
+        const eid = delEntryBtn.dataset.admDelEntry;
+        if (!(await action("deleteEntry", { id: eid }))) return;
+        showToast(t("toastEntryDeleted"));
+        renderAdminView();
+      }
+    });
+  }
+
+  async function initialize() {
+    applyI18n();
+    try {
+      const [response] = await Promise.all([fetch("/api/initial-content"), refreshState()]);
+      if (!response.ok) throw new Error("serverError");
+      initialContent = await response.json();
+      applyI18n();
+      updateHeader();
+      bindEvents();
+      startView();
+    } catch {
+      const status = document.getElementById("startupStatus");
+      status.textContent = t("serverError");
+    }
+    if (document.querySelector(".view.active")) document.getElementById("startupStatus").remove();
+  }
+
+  initialize();
+})();
