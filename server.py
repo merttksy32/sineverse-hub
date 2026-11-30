@@ -130,6 +130,10 @@ def initialize(db):
             target TEXT NOT NULL, value INTEGER NOT NULL, PRIMARY KEY(uid, kind, target)
         );
     """)
+    if isinstance(db, PostgresDatabase):
+        db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS registered_at TEXT")
+    elif not any(row["name"] == "registered_at" for row in db.execute("PRAGMA table_info(users)")):
+        db.execute("ALTER TABLE users ADD COLUMN registered_at TEXT")
     db.execute("INSERT INTO content VALUES (1, ?) ON CONFLICT (id) DO NOTHING", (json.dumps(EMPTY),))
     if not db.execute("SELECT 1 FROM initial_content WHERE id = 1").fetchone():
         seed = (ROOT / "seed-content.json").read_text(encoding="utf-8")
@@ -166,8 +170,8 @@ def register(db, data, role="user"):
     require(isinstance(password, str) and 8 <= len(password) <= 128, 400, "authShortPass")
     uid = secrets.token_hex(16)
     try:
-        db.execute("INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?)",
-                   (uid, name, name.casefold(), email, password_hash(password), role, badge))
+        db.execute("INSERT INTO users (id, username, name_key, email, password, role, badge, registered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                   (uid, name, name.casefold(), email, password_hash(password), role, badge, timestamp()))
     except DB_CONFLICTS:
         raise RequestError(409, "authUserExists") from None
     return uid
@@ -191,8 +195,22 @@ def read_content(db):
     return json.loads(db.execute("SELECT body FROM content WHERE id = 1").fetchone()["body"])
 
 
+def visible_threads(threads, deleted_threads, deleted_entries):
+    return [
+        {**thread, "entries": [entry for entry in thread["entries"] if entry["id"] not in deleted_entries]}
+        for thread in threads if thread["id"] not in deleted_threads
+    ]
+
+
 def snapshot(db, user):
     data = read_content(db)
+    deleted_threads = set(data["deletedThreadIds"])
+    deleted_entries = set(data["deletedEntryIds"])
+    data["customThreads"] = visible_threads(data["customThreads"], deleted_threads, deleted_entries)
+    data["customEntries"] = {
+        tid: [entry for entry in entries if entry["id"] not in deleted_entries]
+        for tid, entries in data["customEntries"].items() if tid not in deleted_threads
+    }
     data.update(user=None, watchlists={}, threadVotes={}, entryVotes={},
                 totalThreadVotes={}, totalEntryVotes={})
     totals = {"thread": data["totalThreadVotes"], "entry": data["totalEntryVotes"]}
@@ -493,14 +511,33 @@ class Handler(BaseHTTPRequestHandler):
         if path in PUBLIC:
             filename, mime = PUBLIC[path]
             self.respond(200, (ROOT / filename).read_bytes(), mime)
-        elif path in {"/api/state", "/api/initial-content"}:
+        elif path in {"/api/state", "/api/initial-content", "/api/admin/members"}:
             db = database()
             try:
                 if not isinstance(db, PostgresDatabase):
                     db.execute("BEGIN")
-                data = (snapshot(db, self.user(db)) if path == "/api/state" else
-                        json.loads(db.execute("SELECT body FROM initial_content WHERE id = 1").fetchone()["body"]))
+                if path == "/api/admin/members":
+                    user = self.user(db)
+                    require(user, 401, "authLoginRequired")
+                    require(user["role"] == "admin", 403, "adminOnlyWarning")
+                    data = {"members": [dict(row) for row in db.execute(
+                        "SELECT username, role, registered_at FROM users "
+                        "ORDER BY CASE WHEN registered_at IS NULL THEN 1 ELSE 0 END, "
+                        "registered_at DESC, name_key"
+                    )]}
+                elif path == "/api/state":
+                    data = snapshot(db, self.user(db))
+                else:
+                    data = json.loads(db.execute(
+                        "SELECT body FROM initial_content WHERE id = 1"
+                    ).fetchone()["body"])
+                    content = read_content(db)
+                    data["threads"] = visible_threads(
+                        data["threads"], set(content["deletedThreadIds"]), set(content["deletedEntryIds"])
+                    )
                 self.respond(200, data)
+            except RequestError as error:
+                self.respond(error.status, {"error": error.key})
             finally:
                 db.close()
         else:

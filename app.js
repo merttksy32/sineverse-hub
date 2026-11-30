@@ -287,6 +287,7 @@
     document.getElementById("openAuthBtn").classList.toggle("hidden", Boolean(user));
     document.getElementById("openProfileBtn").classList.toggle("hidden", !user);
     document.getElementById("adminNavBtn").classList.toggle("hidden", !isAdmin());
+    if (!isAdmin()) document.getElementById("adminPanelContent").replaceChildren();
 
     if (user) {
       document.getElementById("headerUserName").textContent = user.username;
@@ -932,9 +933,10 @@
           <span>${esc(formatDate(th.createdAt))}</span>
         </div>
         <h2 style="font-size:1.55rem;margin-bottom:12px">${esc(loc(th.title))}</h2>
-        <div style="display:flex;align-items:center;gap:12px">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
           <button class="btn btn-ghost btn-sm ${myVote === 1 ? "voted-up" : ""}" data-vote-thread="${esc(th.id)}" data-dir="1" type="button">▲ ${th.netVotes}</button>
           <span class="muted" style="font-size:0.86rem">💬 ${esc(formatEntriesLabel(th.entries.length))}</span>
+          ${forumDeleteButton("thread", th.id)}
         </div>
       </div>
 
@@ -965,6 +967,7 @@
                   <button class="btn btn-ghost btn-sm ${entryBonus === 1 ? "voted-up" : ""}" data-vote-entry="${esc(entry.id)}" type="button">
                     👍 ${totalEntryVotes}
                   </button>
+                  ${forumDeleteButton("entry", entry.id)}
                 </div>
               </article>
             `;
@@ -1016,6 +1019,47 @@
   }
 
   // ---------------- ADMIN MANAGEMENT HUB (ADMIN ONLY) ----------------
+  async function renderAdminMembers(container) {
+    container.innerHTML = `<p class="panel muted" role="status">${esc(t("startupStatus"))}</p>`;
+    const loading = container.firstElementChild;
+    try {
+      const response = await fetch("/api/admin/members", { cache: "no-store" });
+      const data = await response.json();
+      if (!loading.isConnected || ui.activeView !== "admin") return;
+      if (!response.ok) {
+        loading.textContent = t(data.error || "serverError");
+        return;
+      }
+      container.innerHTML = `
+        <div class="panel">
+          <h3>${esc(t("adminTabMembers"))} (${data.members.length})</h3>
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead><tr>
+                <th scope="col">${esc(t("memberName"))}</th>
+                <th scope="col">${esc(t("memberRole"))}</th>
+                <th scope="col">${esc(t("memberJoined"))}</th>
+              </tr></thead>
+              <tbody>${data.members.map((member) => `
+                <tr>
+                  <td>${esc(member.username)}</td>
+                  <td>${esc(t(member.role === "admin" ? "roleAdminBadge" : "roleMemberBadge"))}</td>
+                  <td>${esc(member.registered_at ? formatDate(member.registered_at) : t("memberUnknownDate"))}</td>
+                </tr>`).join("")}</tbody>
+            </table>
+          </div>
+        </div>`;
+    } catch {
+      if (loading.isConnected) loading.textContent = t("serverError");
+    }
+  }
+
+  function forumDeleteButton(kind, id) {
+    if (!isAdmin()) return "";
+    const label = kind === "thread" ? "forumDeleteThread" : "forumDeleteEntry";
+    return `<button class="btn btn-danger-outline btn-sm" data-adm-del-${kind}="${esc(id)}" type="button">${esc(t(label))}</button>`;
+  }
+
   function renderAdminView() {
     if (!isAdmin()) return;
 
@@ -1027,6 +1071,7 @@
     if (ui.adminTab === "add") renderAdminMovieForm(container);
     else if (ui.adminTab === "catalog") renderAdminCatalog(container);
     else if (ui.adminTab === "categories") renderAdminCategories(container);
+    else if (ui.adminTab === "members") renderAdminMembers(container);
     else renderAdminModeration(container);
   }
 
@@ -1855,20 +1900,24 @@
       const delThreadBtn = e.target.closest("[data-adm-del-thread]");
       if (delThreadBtn) {
         if (!isAdmin()) return;
+        if (!window.confirm(t("forumConfirmDeleteThread"))) return;
         const tid = delThreadBtn.dataset.admDelThread;
         if (!(await action("deleteThread", { id: tid }))) return;
         showToast(t("toastThreadDeleted"));
-        renderAdminView();
+        if (ui.activeView === "forum") renderForumList();
+        else if (ui.activeView === "admin") renderAdminView();
         return;
       }
 
       const delEntryBtn = e.target.closest("[data-adm-del-entry]");
       if (delEntryBtn) {
         if (!isAdmin()) return;
+        if (!window.confirm(t("forumConfirmDeleteEntry"))) return;
         const eid = delEntryBtn.dataset.admDelEntry;
         if (!(await action("deleteEntry", { id: eid }))) return;
         showToast(t("toastEntryDeleted"));
-        renderAdminView();
+        if (ui.activeView === "forum" && ui.activeThreadId) openThreadDetail(ui.activeThreadId);
+        else if (ui.activeView === "admin") renderAdminView();
       }
     });
   }

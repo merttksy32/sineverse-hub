@@ -1,6 +1,15 @@
 // Bilingual localization dictionary (TR / EN) for SineEvren / CineVerse
 window.APP_I18N = {
   tr: {
+    adminTabMembers: "Üyeler",
+    memberName: "Kullanıcı adı",
+    memberRole: "Rol",
+    memberJoined: "Kayıt tarihi",
+    memberUnknownDate: "Bilinmiyor",
+    forumDeleteThread: "Konuyu sil",
+    forumDeleteEntry: "Mesajı sil",
+    forumConfirmDeleteThread: "Konuyu ve tüm yanıtlarını silmek istiyor musun?",
+    forumConfirmDeleteEntry: "Bu mesajı silmek istiyor musun?",
     startupStatus: "Yükleniyor…",
     homeIntro: "Marvel ve DC evrenlerini keşfet, film önerilerine göz at ve film tartışmalarına katıl.",
     homeExplore: "Filmleri Keşfet",
@@ -226,6 +235,15 @@ window.APP_I18N = {
     toastPinUpdated: "Başlık sabitleme durumu güncellendi."
   },
   en: {
+    adminTabMembers: "Members",
+    memberName: "Username",
+    memberRole: "Role",
+    memberJoined: "Joined",
+    memberUnknownDate: "Unknown",
+    forumDeleteThread: "Delete topic",
+    forumDeleteEntry: "Delete message",
+    forumConfirmDeleteThread: "Delete this topic and all its replies?",
+    forumConfirmDeleteEntry: "Delete this message?",
     startupStatus: "Loading…",
     homeIntro: "Explore the Marvel and DC universes, find film recommendations and join the discussion.",
     homeExplore: "Explore Films",

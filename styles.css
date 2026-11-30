@@ -504,6 +504,7 @@ button, input, select, textarea {
 
 .select-input,
 .stack-form input[type="text"],
+.stack-form input[type="email"],
 .stack-form textarea {
   width: 100%;
   background: var(--surface-2);
@@ -516,6 +517,7 @@ button, input, select, textarea {
 
 .select-input:focus,
 .stack-form input[type="text"]:focus,
+.stack-form input[type="email"]:focus,
 .stack-form textarea:focus {
   border-color: var(--dc);
 }
@@ -1490,4 +1492,15 @@ button, input, select, textarea {
   border: 0;
   display: block;
   margin-bottom: 8px;
+}
+
+.stack-form input[type="email"] {
+  color: var(--text);
+  caret-color: var(--text);
+  color-scheme: dark;
+}
+
+.stack-form input[type="email"]:-webkit-autofill {
+  -webkit-text-fill-color: var(--text);
+  box-shadow: 0 0 0 100px var(--surface-2) inset;
 }
