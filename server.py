@@ -16,6 +16,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:
+    psycopg = None
+
+DB_ERRORS = (sqlite3.Error, psycopg.Error) if psycopg else (sqlite3.Error,)
+DB_CONFLICTS = (sqlite3.IntegrityError, psycopg.IntegrityError) if psycopg else (sqlite3.IntegrityError,)
+
 ROOT = Path(__file__).resolve().parent
 SEED = json.loads((ROOT / "seed-index.json").read_text(encoding="utf-8"))
 PUBLIC = {
@@ -50,7 +59,45 @@ def require(condition, status=400, key="invalidData"):
         raise RequestError(status, key)
 
 
+class PostgresDatabase:
+    def __init__(self, url):
+        if psycopg is None:
+            raise RuntimeError("Install requirements.txt for PostgreSQL")
+        self.connection = psycopg.connect(url, row_factory=dict_row, connect_timeout=8)
+
+    def execute(self, sql, values=()):
+        return self.connection.execute(sql.replace("?", "%s"), values)
+
+    def executescript(self, script):
+        for statement in script.split(";"):
+            if statement.strip():
+                self.execute(statement)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        if exc_type is None:
+            self.connection.commit()
+        else:
+            self.connection.rollback()
+
+    def close(self):
+        self.connection.close()
+
+
+def begin_write(db):
+    if isinstance(db, PostgresDatabase):
+        # The application updates a shared content document in one transaction.
+        db.execute("SELECT pg_advisory_xact_lock(576483239)")
+    else:
+        db.execute("BEGIN IMMEDIATE")
+
+
 def database():
+    url = os.environ.get("DATABASE_URL")
+    if url:
+        return PostgresDatabase(url)
     path = Path(os.environ.get("SINEVERSE_DB", ROOT / "var" / "sineverse.sqlite3"))
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=10)
@@ -67,7 +114,7 @@ def initialize(db):
             role TEXT NOT NULL CHECK(role IN ('admin','user')), badge TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS sessions (
-            token TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES users(id), expires INTEGER NOT NULL
+            token TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES users(id), expires BIGINT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS content (
             id INTEGER PRIMARY KEY CHECK(id = 1), body TEXT NOT NULL
@@ -83,10 +130,10 @@ def initialize(db):
             target TEXT NOT NULL, value INTEGER NOT NULL, PRIMARY KEY(uid, kind, target)
         );
     """)
-    db.execute("INSERT OR IGNORE INTO content VALUES (1, ?)", (json.dumps(EMPTY),))
+    db.execute("INSERT INTO content VALUES (1, ?) ON CONFLICT (id) DO NOTHING", (json.dumps(EMPTY),))
     if not db.execute("SELECT 1 FROM initial_content WHERE id = 1").fetchone():
         seed = (ROOT / "seed-content.json").read_text(encoding="utf-8")
-        db.execute("INSERT INTO initial_content VALUES (1, ?)", (seed,))
+        db.execute("INSERT INTO initial_content VALUES (1, ?) ON CONFLICT (id) DO NOTHING", (seed,))
 
 
 def checked_text(value, limit, minimum=0):
@@ -121,7 +168,7 @@ def register(db, data, role="user"):
     try:
         db.execute("INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?)",
                    (uid, name, name.casefold(), email, password_hash(password), role, badge))
-    except sqlite3.IntegrityError:
+    except DB_CONFLICTS:
         raise RequestError(409, "authUserExists") from None
     return uid
 
@@ -141,7 +188,7 @@ def auth_limit(ip):
 
 
 def read_content(db):
-    return json.loads(db.execute("SELECT body FROM content WHERE id = 1").fetchone()[0])
+    return json.loads(db.execute("SELECT body FROM content WHERE id = 1").fetchone()["body"])
 
 
 def snapshot(db, user):
@@ -154,8 +201,9 @@ def snapshot(db, user):
     if user:
         uid = user["id"]
         data["user"] = {key: user[key] for key in ("id", "username", "email", "role", "badge")}
-        data["watchlists"][uid] = [r[0] for r in db.execute(
-            "SELECT movie FROM watchlist WHERE uid = ? ORDER BY rowid", (uid,))]
+        order = "movie" if isinstance(db, PostgresDatabase) else "rowid"
+        data["watchlists"][uid] = [r["movie"] for r in db.execute(
+            f"SELECT movie FROM watchlist WHERE uid = ? ORDER BY {order}", (uid,))]
         own_votes = {"thread": data["threadVotes"], "entry": data["entryVotes"]}
         for row in db.execute("SELECT kind, target, value FROM votes WHERE uid = ?", (uid,)):
             own_votes[row["kind"]][row["target"]] = row["value"]
@@ -307,7 +355,7 @@ def mutate(db, user, action, data):
     if action == "watch":
         require(target in movies)
         if data.get("saved") is True:
-            db.execute("INSERT OR IGNORE INTO watchlist VALUES (?, ?)", (user["id"], target))
+            db.execute("INSERT INTO watchlist VALUES (?, ?) ON CONFLICT (uid, movie) DO NOTHING", (user["id"], target))
         else:
             db.execute("DELETE FROM watchlist WHERE uid = ? AND movie = ?", (user["id"], target))
     elif action in {"threadVote", "entryVote"}:
@@ -316,7 +364,7 @@ def mutate(db, user, action, data):
         value = data.get("value")
         require(type(value) is int and value in ({-1, 0, 1} if kind == "thread" else {0, 1}))
         if value:
-            db.execute("INSERT OR REPLACE INTO votes VALUES (?, ?, ?, ?)", (user["id"], kind, target, value))
+            db.execute("INSERT INTO votes VALUES (?, ?, ?, ?) ON CONFLICT (uid, kind, target) DO UPDATE SET value = excluded.value", (user["id"], kind, target, value))
         else:
             db.execute("DELETE FROM votes WHERE uid = ? AND kind = ? AND target = ?", (user["id"], kind, target))
     elif action == "thread":
@@ -378,8 +426,8 @@ def mutate(db, user, action, data):
         import_catalog(data, content)
         visible, _, _, _ = identifiers(content)
         for row in db.execute("SELECT DISTINCT movie FROM watchlist").fetchall():
-            if row[0] not in visible:
-                db.execute("DELETE FROM watchlist WHERE movie = ?", (row[0],))
+            if row["movie"] not in visible:
+                db.execute("DELETE FROM watchlist WHERE movie = ?", (row["movie"],))
     else:
         raise RequestError(404, "invalidData")
     db.execute("UPDATE content SET body = ? WHERE id = 1", (json.dumps(content),))
@@ -448,9 +496,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path in {"/api/state", "/api/initial-content"}:
             db = database()
             try:
-                db.execute("BEGIN")
+                if not isinstance(db, PostgresDatabase):
+                    db.execute("BEGIN")
                 data = (snapshot(db, self.user(db)) if path == "/api/state" else
-                        json.loads(db.execute("SELECT body FROM initial_content WHERE id = 1").fetchone()[0]))
+                        json.loads(db.execute("SELECT body FROM initial_content WHERE id = 1").fetchone()["body"]))
                 self.respond(200, data)
             finally:
                 db.close()
@@ -481,7 +530,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in {"/api/login", "/api/register"}:
                 auth_limit(self.client_address[0])
             with db:
-                db.execute("BEGIN IMMEDIATE")
+                begin_write(db)
                 user = self.user(db)
                 result = {}
                 if path == "/api/register":
@@ -508,7 +557,7 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         db.execute("UPDATE users SET username = ?, name_key = ?, badge = ? WHERE id = ?",
                                    (name, name.casefold(), badge, user["id"]))
-                    except sqlite3.IntegrityError:
+                    except DB_CONFLICTS:
                         raise RequestError(409, "authUserExists") from None
                     user = db.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
                 elif path.startswith("/api/action/"):
@@ -521,7 +570,7 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(error.status, {"error": error.key})
         except (UnicodeError, ValueError, TypeError):
             self.respond(400, {"error": "invalidData"})
-        except sqlite3.Error:
+        except DB_ERRORS:
             self.log_error("Database operation failed")
             self.respond(500, {"error": "serverError"})
         finally:
