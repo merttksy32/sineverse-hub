@@ -338,6 +338,7 @@
     }
     if (!getCurrentUser() && (viewName === "discover" || viewName === "dashboard")) {
   viewName = "home";
+    }
     ui.activeView = viewName;
     document.querySelectorAll(".view").forEach((v) => {
       v.classList.toggle("active", v.id === `view-${viewName}`);
