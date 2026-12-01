@@ -72,6 +72,14 @@
     <!-- VIEW 1: DISCOVER / HOME -->
     <p id="startupStatus" role="status" data-i18n="startupStatus">Yükleniyor…</p>
     <section id="view-home" class="view">
+      <div class="home-slider-wrap hidden" id="homeSliderWrap">
+        <div class="home-slider" id="homeSlider" role="region" aria-roledescription="carousel" aria-label="Galeri Slider">
+          <div class="home-slider-track" id="homeSliderTrack"></div>
+          <button class="home-slider-arrow home-slider-prev" id="homeSliderPrev" type="button" aria-label="Önceki fotoğraf">‹</button>
+          <button class="home-slider-arrow home-slider-next" id="homeSliderNext" type="button" aria-label="Sonraki fotoğraf">›</button>
+          <div class="home-slider-dots" id="homeSliderDots"></div>
+        </div>
+      </div>
       <div class="home-hero">
         <div class="home-hero-content">
           <h1 data-i18n="brandName">SineComic</h1>

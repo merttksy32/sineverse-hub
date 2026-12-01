@@ -6,7 +6,7 @@
   const I18N = window.APP_I18N;
   const state = {
     lang: localStorage.getItem("sineverse_language") === "en" ? "en" : "tr",
-    user: null, editorialPosts: [], gallery: [], watchlists: {}, customCategories: [], customMovies: [], movieOverrides: {},
+    user: null, editorialPosts: [], gallery: [], sliderImages: [], watchlists: {}, customCategories: [], customMovies: [], movieOverrides: {},
     deletedMovieIds: [], customThreads: [], customEntries: {}, deletedThreadIds: [],
     deletedEntryIds: [], pinnedThreadIds: [], threadVotes: {}, entryVotes: {},
     totalThreadVotes: {}, totalEntryVotes: {}
@@ -35,7 +35,9 @@
     searchQuery: "",
     adminTab: "add",
     editingMovieId: null,
-    adminCatalogQuery: ""
+    adminCatalogQuery: "",
+    sliderIndex: 0,
+    pendingMovieAfterAuth: null
   };
 
   function getCurrentUser() {
@@ -46,19 +48,30 @@
     switchView(getCurrentUser() ? "dashboard" : "home");
   }
 
+  async function refreshInitialContent() {
+    const response = await fetch("/api/initial-content", { cache: "no-store" });
+    if (!response.ok) throw new Error("serverError");
+    initialContent = await response.json();
+  }
+
   async function refreshState() {
     if (pending) return;
     const version = mutationVersion;
+    const wasLoggedIn = Boolean(state.user);
     const response = await fetch("/api/state", { cache: "no-store" });
     if (!response.ok) throw new Error("serverError");
     const data = await response.json();
-    if (!pending && version === mutationVersion) Object.assign(state, data);
+    if (!pending && version === mutationVersion) {
+      Object.assign(state, data);
+      if (Boolean(state.user) !== wasLoggedIn) await refreshInitialContent();
+    }
   }
 
   async function api(path, body = {}) {
     if (pending) return null;
     pending = true;
     mutationVersion += 1;
+    const wasLoggedIn = Boolean(state.user);
     try {
       const response = await fetch("/api/" + path, {
         method: "POST",
@@ -69,6 +82,7 @@
       if (!response.ok) {
         if (response.status === 401 && state.user) {
           state.user = null;
+          await refreshInitialContent().catch(() => {});
           updateHeader();
           closeModal("profileModal");
           startView();
@@ -77,6 +91,7 @@
         return null;
       }
       Object.assign(state, result.state);
+      if (Boolean(state.user) !== wasLoggedIn) await refreshInitialContent();
       updateHeader();
       return result;
     } catch {
@@ -230,6 +245,12 @@
     document.querySelectorAll(".lang-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.lang === state.lang);
     });
+    const slider = document.getElementById("homeSlider");
+    if (slider) slider.setAttribute("aria-label", t("sliderRegionLabel"));
+    const sliderPrev = document.getElementById("homeSliderPrev");
+    if (sliderPrev) sliderPrev.setAttribute("aria-label", t("sliderPrev"));
+    const sliderNext = document.getElementById("homeSliderNext");
+    if (sliderNext) sliderNext.setAttribute("aria-label", t("sliderNext"));
     populateDynamicSelectors();
   }
 
@@ -337,6 +358,7 @@
       document.getElementById("dashboardGreeting").textContent = t("dashboardGreeting").replace("{name}", getCurrentUser().username);
       document.getElementById("dashboardAdmin").classList.toggle("hidden", !isAdmin());
     } else if (viewName === "home") {
+      renderHomeSlider();
       renderHomeMovies();
     } else if (viewName === "updates") {
       renderUpdates();
@@ -756,7 +778,58 @@
     const m = getAllMovies().find((item) => item.id === movieId);
     if (!m) return;
     const isSaved = getCurrentWatchlist().includes(m.id);
+    const isMember = Boolean(getCurrentUser()) && !m.detailsLocked;
+    const genres = Array.isArray(loc(m.genres)) ? loc(m.genres) : [];
     const body = document.getElementById("movieModalBody");
+
+    const memberDetailsHtml = isMember
+      ? `
+        <div class="modal-section spoiler-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+            <h4 style="margin:0;color:#fca5a5">⚠ ${esc(t("modalSpoilerTitle"))}</h4>
+            <button class="btn btn-danger-outline btn-sm" id="toggleSpoilerSummaryBtn" type="button">${esc(t("modalSpoilerReveal"))}</button>
+          </div>
+          <p class="muted" id="spoilerWarnText" style="font-size:0.86rem;margin:0">${esc(t("modalSpoilerWarn"))}</p>
+          <p id="spoilerFullText" class="hidden" style="margin-top:10px;margin-bottom:0">${esc(loc(m.spoilerSummary))}</p>
+        </div>
+
+        <div class="form-row">
+          <div class="modal-section">
+            <h4>${esc(t("modalUniverseImpact"))}</h4>
+            <p style="font-size:0.88rem;margin:0">${esc(loc(m.universeImpact) || "-")}</p>
+          </div>
+          <div class="modal-section">
+            <h4>${esc(t("modalWatchNote"))}</h4>
+            <p style="font-size:0.88rem;margin:0">${esc(loc(m.watchOrderNote) || "-")}</p>
+          </div>
+        </div>
+
+        <div class="modal-section">
+          <h4>${esc(t("movieCast"))}</h4>
+          ${
+            m.cast?.length
+              ? `<ul class="cast-list">${m.cast.map((person) => `<li>${esc(person)}</li>`).join("")}</ul>`
+              : `<p class="muted" style="font-size:0.88rem;margin:0">${esc(t("noCastInfo"))}</p>`
+          }
+        </div>
+        ${
+          m.keyCharacters?.length
+            ? `<div class="modal-section">
+                 <h4>${esc(t("modalCharacters"))}</h4>
+                 <div class="genre-row">
+                   ${m.keyCharacters.map((c) => `<span class="genre-tag">${esc(c)}</span>`).join("")}
+                 </div>
+               </div>`
+            : ""
+        }
+      `
+      : `
+        <div class="modal-section member-gate-box">
+          <h4 style="margin:0">🔒 ${esc(t("movieDetailsLockedTitle"))}</h4>
+          <p class="muted" style="font-size:0.88rem;margin:0">${esc(t("movieDetailsLockedDesc"))}</p>
+          <button class="btn btn-primary" id="movieLoginDetailsBtn" type="button">${esc(t("movieLoginDetailsBtn"))}</button>
+        </div>
+      `;
 
     body.innerHTML = `
       <div class="modal-banner" style="${getPosterStyle(m)}">
@@ -767,6 +840,12 @@
         <h2 style="font-size:1.7rem;margin-bottom:4px">${esc(m.title)} (${m.year})</h2>
         <p style="color:rgba(255,255,255,0.86);margin:0">${esc(m.director)} • ${m.duration} ${esc(t("minutes"))} ${loc(m.tagline) ? `• <em>"${esc(loc(m.tagline))}"</em>` : ""}</p>
       </div>
+
+      ${
+        genres.length
+          ? `<div class="genre-row" style="margin-bottom:14px">${genres.map((g) => `<span class="genre-tag">${esc(g)}</span>`).join("")}</div>`
+          : ""
+      }
 
       <div class="modal-section">
         <h4>${esc(t("modalPremise"))}</h4>
@@ -780,37 +859,8 @@
             title="${esc(t("trailer"))}" loading="lazy" allowfullscreen></iframe>
           <a class="link-btn" href="${esc(m.trailerUrl)}" target="_blank" rel="noopener noreferrer">YouTube</a>
         </div>` : ""}
-      <div class="modal-section spoiler-box">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
-          <h4 style="margin:0;color:#fca5a5">⚠ ${esc(t("modalSpoilerTitle"))}</h4>
-          <button class="btn btn-danger-outline btn-sm" id="toggleSpoilerSummaryBtn" type="button">${esc(t("modalSpoilerReveal"))}</button>
-        </div>
-        <p class="muted" id="spoilerWarnText" style="font-size:0.86rem;margin:0">${esc(t("modalSpoilerWarn"))}</p>
-        <p id="spoilerFullText" class="hidden" style="margin-top:10px;margin-bottom:0">${esc(loc(m.spoilerSummary))}</p>
-      </div>
 
-      <div class="form-row">
-        <div class="modal-section">
-          <h4>${esc(t("modalUniverseImpact"))}</h4>
-          <p style="font-size:0.88rem;margin:0">${esc(loc(m.universeImpact) || "-")}</p>
-        </div>
-        <div class="modal-section">
-          <h4>${esc(t("modalWatchNote"))}</h4>
-          <p style="font-size:0.88rem;margin:0">${esc(loc(m.watchOrderNote) || "-")}</p>
-        </div>
-      </div>
-
-      ${m.cast?.length ? `
-        <div class="modal-section">
-          <h4>${esc(t("movieCast"))}</h4>
-          <ul class="cast-list">${m.cast.map((person) => `<li>${esc(person)}</li>`).join("")}</ul>
-        </div>` : ""}
-      <div class="modal-section">
-        <h4>${esc(t("modalCharacters"))}</h4>
-        <div class="genre-row">
-          ${(m.keyCharacters || []).map((c) => `<span class="genre-tag">${esc(c)}</span>`).join("")}
-        </div>
-      </div>
+      ${memberDetailsHtml}
 
       <div class="modal-footer split-footer">
         <button class="btn ${isSaved ? "btn-gold" : "btn-ghost"}" id="modalSaveToggleBtn" type="button">
@@ -820,14 +870,26 @@
       </div>
     `;
 
-    document.getElementById("toggleSpoilerSummaryBtn").addEventListener("click", (e) => {
-      const full = document.getElementById("spoilerFullText");
-      const warn = document.getElementById("spoilerWarnText");
-      const isHidden = full.classList.contains("hidden");
-      full.classList.toggle("hidden", !isHidden);
-      warn.classList.toggle("hidden", isHidden);
-      e.target.textContent = isHidden ? t("modalSpoilerHide") : t("modalSpoilerReveal");
-    });
+    const spoilerBtn = document.getElementById("toggleSpoilerSummaryBtn");
+    if (spoilerBtn) {
+      spoilerBtn.addEventListener("click", (e) => {
+        const full = document.getElementById("spoilerFullText");
+        const warn = document.getElementById("spoilerWarnText");
+        const isHidden = full.classList.contains("hidden");
+        full.classList.toggle("hidden", !isHidden);
+        warn.classList.toggle("hidden", isHidden);
+        e.target.textContent = isHidden ? t("modalSpoilerHide") : t("modalSpoilerReveal");
+      });
+    }
+
+    const loginDetailsBtn = document.getElementById("movieLoginDetailsBtn");
+    if (loginDetailsBtn) {
+      loginDetailsBtn.addEventListener("click", () => {
+        ui.pendingMovieAfterAuth = m.id;
+        closeModal("movieModal");
+        openAuthModal("login", { preservePendingMovie: true });
+      });
+    }
 
     document.getElementById("modalSaveToggleBtn").addEventListener("click", async () => {
       if (await toggleWatchlist(m.id)) openMovieModal(m.id);
@@ -1081,6 +1143,64 @@
     return `<button class="btn btn-danger-outline btn-sm" data-adm-del-${kind}="${esc(id)}" type="button">${esc(t(label))}</button>`;
   }
 
+  function updateHomeSliderPosition() {
+    const slides = state.sliderImages || [];
+    const track = document.getElementById("homeSliderTrack");
+    if (!track || !slides.length) return;
+    ui.sliderIndex = ((ui.sliderIndex % slides.length) + slides.length) % slides.length;
+    track.style.transform = `translateX(-${ui.sliderIndex * 100}%)`;
+    document.querySelectorAll("#homeSliderDots .home-slider-dot").forEach((dot, idx) => {
+      const active = idx === ui.sliderIndex;
+      dot.classList.toggle("active", active);
+      dot.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  function stepHomeSlider(delta) {
+    const slides = state.sliderImages || [];
+    if (slides.length < 2) return;
+    ui.sliderIndex += delta;
+    updateHomeSliderPosition();
+  }
+
+  function renderHomeSlider() {
+    const wrap = document.getElementById("homeSliderWrap");
+    const track = document.getElementById("homeSliderTrack");
+    const dots = document.getElementById("homeSliderDots");
+    const prevBtn = document.getElementById("homeSliderPrev");
+    const nextBtn = document.getElementById("homeSliderNext");
+    const slides = state.sliderImages || [];
+
+    if (!slides.length) {
+      wrap.classList.add("hidden");
+      track.replaceChildren();
+      dots.replaceChildren();
+      ui.sliderIndex = 0;
+      return;
+    }
+
+    wrap.classList.remove("hidden");
+    if (ui.sliderIndex >= slides.length) ui.sliderIndex = 0;
+
+    track.innerHTML = slides.map((slide) => `
+      <div class="home-slide">
+        <img src="/slider/${esc(slide.id)}" alt="${esc(slide.title || t("sliderDefaultAlt"))}" />
+        ${slide.title ? `<div class="home-slide-caption">${esc(slide.title)}</div>` : ""}
+      </div>`).join("");
+
+    const multiple = slides.length > 1;
+    prevBtn.classList.toggle("hidden", !multiple);
+    nextBtn.classList.toggle("hidden", !multiple);
+    dots.classList.toggle("hidden", !multiple);
+    dots.innerHTML = multiple
+      ? slides.map((slide, idx) => `
+          <button class="home-slider-dot ${idx === ui.sliderIndex ? "active" : ""}"
+            type="button" data-slider-dot="${idx}"
+            aria-label="${esc((slide.title || t("sliderDefaultAlt")) + " (" + (idx + 1) + "/" + slides.length + ")")}"></button>`).join("")
+      : "";
+    updateHomeSliderPosition();
+  }
+
   function renderHomeMovies() {
     const movies = getAllMovies().slice(0, 3);
     document.getElementById("homeMoviePicks").innerHTML = movies.map((movie) => `
@@ -1123,7 +1243,23 @@
       </figure>`).join("") : `<p class="muted">${esc(t("galleryEmpty"))}</p>`;
   }
 
+  function uploadImageFromInput(fileInput, actionName, extraFields, onSuccess) {
+    const file = fileInput.files[0];
+    if (!file || file.size > 1048576) {
+      showToast(t("invalidGalleryImage"));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const image = String(reader.result).split(",", 2)[1];
+      if (await action(actionName, { ...extraFields, mime: file.type, image })) onSuccess();
+    };
+    reader.onerror = () => showToast(t("invalidGalleryImage"));
+    reader.readAsDataURL(file);
+  }
+
   function renderContentEditor(container, post = null) {
+    const slides = state.sliderImages || [];
     container.innerHTML = `
       <div class="editorial-grid">
         <section class="panel">
@@ -1166,6 +1302,27 @@
             </li>`).join("")}
           </ul>
         </section>
+        <section class="panel">
+          <h3>${esc(t("sliderAdminTitle"))}</h3>
+          <form id="editorSliderForm" class="stack-form">
+            <label for="sliderTitle">${esc(t("sliderTitleLabel"))}</label>
+            <input type="text" id="sliderTitle" maxlength="160" />
+            <label for="sliderFile">${esc(t("galleryFileLabel"))}</label>
+            <input type="file" id="sliderFile" accept="image/jpeg,image/png,image/webp" required />
+            <button type="submit" class="btn btn-primary">${esc(t("sliderAdd"))}</button>
+          </form>
+          ${slides.length ? `<ul class="editorial-list">
+            ${slides.map((item, idx) => `<li>
+              <img class="slider-admin-thumb" src="/slider/${esc(item.id)}" alt="${esc(item.title || t("sliderDefaultAlt"))}" />
+              <span>#${idx + 1} · ${esc(item.title || t("sliderUntitled"))}</span>
+              <div class="slider-admin-actions">
+                <button type="button" class="btn btn-ghost btn-sm" data-slider-move="up" data-slider-id="${esc(item.id)}" aria-label="${esc(t("sliderMoveUp"))}" title="${esc(t("sliderMoveUp"))}" ${idx === 0 ? "disabled" : ""}>↑</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-slider-move="down" data-slider-id="${esc(item.id)}" aria-label="${esc(t("sliderMoveDown"))}" title="${esc(t("sliderMoveDown"))}" ${idx === slides.length - 1 ? "disabled" : ""}>↓</button>
+                <button type="button" class="btn btn-danger-outline btn-sm" data-slider-delete="${esc(item.id)}">${esc(t("deleteBtn"))}</button>
+              </div>
+            </li>`).join("")}
+          </ul>` : `<p class="muted" style="margin-top:14px">${esc(t("sliderEmpty"))}</p>`}
+        </section>
       </div>`;
     const refreshEditor = () => {
       if (ui.activeView === "admin" && ui.adminTab === "editor") renderContentEditor(container);
@@ -1184,30 +1341,48 @@
     });
     container.querySelector("#editorGalleryForm").addEventListener("submit", (event) => {
       event.preventDefault();
-      const file = container.querySelector("#galleryFile").files[0];
-      const title = container.querySelector("#galleryTitle").value;
-      if (!file || file.size > 1048576) {
-        showToast(t("invalidGalleryImage"));
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const image = String(reader.result).split(",", 2)[1];
-        if (await action("addGallery", { title, mime: file.type, image })) refreshEditor();
-      };
-      reader.onerror = () => showToast(t("invalidGalleryImage"));
-      reader.readAsDataURL(file);
+      uploadImageFromInput(
+        container.querySelector("#galleryFile"),
+        "addGallery",
+        { title: container.querySelector("#galleryTitle").value },
+        refreshEditor
+      );
+    });
+    container.querySelector("#editorSliderForm").addEventListener("submit", (event) => {
+      event.preventDefault();
+      uploadImageFromInput(
+        container.querySelector("#sliderFile"),
+        "addSlider",
+        { title: container.querySelector("#sliderTitle").value },
+        () => {
+          showToast(t("toastSliderAdded"));
+          refreshEditor();
+        }
+      );
+    });
+    container.querySelectorAll("[data-slider-move]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        if (await action("moveSlider", { id: button.dataset.sliderId, direction: button.dataset.sliderMove })) {
+          showToast(t("toastSliderReordered"));
+          refreshEditor();
+        }
+      });
     });
     container.querySelectorAll("[data-editor-edit]").forEach((button) => {
       button.addEventListener("click", () => renderContentEditor(container,
         state.editorialPosts.find((item) => item.id === button.dataset.editorEdit)));
     });
-    container.querySelectorAll("[data-editor-delete], [data-gallery-delete]").forEach((button) => {
+    container.querySelectorAll("[data-editor-delete], [data-gallery-delete], [data-slider-delete]").forEach((button) => {
       button.addEventListener("click", async () => {
         if (!window.confirm(t("editorConfirmDelete"))) return;
-        const isGallery = Boolean(button.dataset.galleryDelete);
-        const id = isGallery ? button.dataset.galleryDelete : button.dataset.editorDelete;
-        if (await action(isGallery ? "deleteGallery" : "deletePost", { id })) refreshEditor();
+        const sliderId = button.dataset.sliderDelete;
+        const galleryId = button.dataset.galleryDelete;
+        const actionName = sliderId ? "deleteSlider" : galleryId ? "deleteGallery" : "deletePost";
+        const id = sliderId || galleryId || button.dataset.editorDelete;
+        if (await action(actionName, { id })) {
+          if (sliderId) showToast(t("toastSliderDeleted"));
+          refreshEditor();
+        }
       });
     });
   }
@@ -1700,15 +1875,30 @@
 
   function closeModal(id) {
     document.getElementById(id).classList.add("hidden");
+    if (id === "authModal") ui.pendingMovieAfterAuth = null;
   }
 
-  function openAuthModal(tab = "login") {
+  function openAuthModal(tab = "login", options = {}) {
+    if (!options.preservePendingMovie) ui.pendingMovieAfterAuth = null;
     document.querySelectorAll("#authModalTabs .seg-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.authtab === tab);
     });
     document.getElementById("loginForm").classList.toggle("hidden", tab !== "login");
     document.getElementById("registerForm").classList.toggle("hidden", tab !== "register");
     openModal("authModal");
+  }
+
+  function finishAuthNavigation() {
+    const returnMovieId = ui.pendingMovieAfterAuth;
+    ui.pendingMovieAfterAuth = null;
+    closeModal("authModal");
+    if (returnMovieId && getAllMovies().some((m) => m.id === returnMovieId)) {
+      if (ui.activeView === "home") startView();
+      else switchView(ui.activeView);
+      openMovieModal(returnMovieId);
+    } else {
+      startView();
+    }
   }
 
   function openNewTopicModal(preselectedMovieId = "") {
@@ -1769,6 +1959,26 @@
     document.getElementById("brandBtn").addEventListener("click", startView);
     document.getElementById("homeRegister").addEventListener("click", () => openAuthModal("register"));
     document.getElementById("dashboardList").addEventListener("click", openWatchlistModal);
+
+    document.getElementById("homeSliderPrev").addEventListener("click", () => stepHomeSlider(-1));
+    document.getElementById("homeSliderNext").addEventListener("click", () => stepHomeSlider(1));
+    document.getElementById("homeSliderDots").addEventListener("click", (e) => {
+      const dot = e.target.closest("[data-slider-dot]");
+      if (!dot) return;
+      ui.sliderIndex = Number(dot.dataset.sliderDot);
+      updateHomeSliderPosition();
+    });
+    let touchStartX = null;
+    const sliderEl = document.getElementById("homeSlider");
+    sliderEl.addEventListener("touchstart", (e) => {
+      if (e.touches.length === 1) touchStartX = e.touches[0].clientX;
+    }, { passive: true });
+    sliderEl.addEventListener("touchend", (e) => {
+      if (touchStartX === null || !e.changedTouches.length) return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      touchStartX = null;
+      if (Math.abs(dx) >= 40) stepHomeSlider(dx < 0 ? 1 : -1);
+    }, { passive: true });
 
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -1905,7 +2115,7 @@
     });
 
     document.querySelectorAll("#authModalTabs .seg-btn").forEach((btn) => {
-      btn.addEventListener("click", () => openAuthModal(btn.dataset.authtab));
+      btn.addEventListener("click", () => openAuthModal(btn.dataset.authtab, { preservePendingMovie: true }));
     });
 
     document.getElementById("loginForm").addEventListener("submit", async (e) => {
@@ -1914,8 +2124,7 @@
       const password = document.getElementById("loginPassInput").value;
       if (!(await api("login", { ident, password }))) return;
       e.target.reset();
-      closeModal("authModal");
-      startView();
+      finishAuthNavigation();
     });
 
     document.getElementById("registerForm").addEventListener("submit", async (e) => {
@@ -1926,8 +2135,7 @@
       const badge = document.getElementById("regTeamSelect").value;
       if (!(await api("register", { username, email, password, badge }))) return;
       e.target.reset();
-      closeModal("authModal");
-      startView();
+      finishAuthNavigation();
     });
 
     document.getElementById("openProfileBtn").addEventListener("click", () => {
@@ -1966,7 +2174,7 @@
     });
     document.querySelectorAll(".modal-backdrop").forEach((bd) => {
       bd.addEventListener("click", (e) => {
-        if (e.target === bd) bd.classList.add("hidden");
+        if (e.target === bd) closeModal(bd.id);
       });
     });
 
@@ -2105,9 +2313,7 @@
   async function initialize() {
     applyI18n();
     try {
-      const [response] = await Promise.all([fetch("/api/initial-content"), refreshState()]);
-      if (!response.ok) throw new Error("serverError");
-      initialContent = await response.json();
+      await Promise.all([refreshInitialContent(), refreshState()]);
       applyI18n();
       updateHeader();
       bindEvents();

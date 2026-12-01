@@ -43,7 +43,8 @@ EMPTY = {
 }
 ADMIN_ACTIONS = {
     "movie", "deleteMovie", "category", "deleteCategory", "pinThread",
-    "deleteThread", "deleteEntry", "importCatalog", "updatePost", "deletePost", "addGallery", "deleteGallery",
+    "deleteThread", "deleteEntry", "importCatalog", "updatePost", "deletePost",
+    "addGallery", "deleteGallery", "addSlider", "deleteSlider", "moveSlider",
 }
 BADGES = {"Team Marvel", "Team DC", "Sinefil"}
 TTL = 7 * 24 * 3600
@@ -136,6 +137,10 @@ def initialize(db):
             id TEXT PRIMARY KEY, title TEXT NOT NULL, mime TEXT NOT NULL,
             image BYTEA NOT NULL, added_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS home_slider (
+            id TEXT PRIMARY KEY, title TEXT NOT NULL, mime TEXT NOT NULL,
+            image BYTEA NOT NULL, sort_order INTEGER NOT NULL, added_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS votes (
             uid TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL,
             target TEXT NOT NULL, value INTEGER NOT NULL, PRIMARY KEY(uid, kind, target)
@@ -213,6 +218,19 @@ def visible_threads(threads, deleted_threads, deleted_entries):
     ]
 
 
+def redact_movie(movie):
+    """Strip member-only movie details (cast, spoiler summary, watch order, universe links) for guests."""
+    return {
+        **movie,
+        "cast": [],
+        "keyCharacters": [],
+        "spoilerSummary": {"tr": "", "en": ""},
+        "universeImpact": {"tr": "", "en": ""},
+        "watchOrderNote": {"tr": "", "en": ""},
+        "detailsLocked": True,
+    }
+
+
 def snapshot(db, user):
     data = read_content(db)
     deleted_threads = set(data["deletedThreadIds"])
@@ -222,11 +240,17 @@ def snapshot(db, user):
         tid: [entry for entry in entries if entry["id"] not in deleted_entries]
         for tid, entries in data["customEntries"].items() if tid not in deleted_threads
     }
+    if not user:
+        data["customMovies"] = [redact_movie(movie) for movie in data["customMovies"]]
+        data["movieOverrides"] = {mid: redact_movie(movie) for mid, movie in data["movieOverrides"].items()}
     data["editorialPosts"] = [dict(row) for row in db.execute(
         "SELECT id, kind, title, event_date, description FROM editorial_posts ORDER BY event_date DESC, id"
     )]
     data["gallery"] = [dict(row) for row in db.execute(
         "SELECT id, title FROM gallery ORDER BY added_at DESC, id"
+    )]
+    data["sliderImages"] = [dict(row) for row in db.execute(
+        "SELECT id, title, sort_order FROM home_slider ORDER BY sort_order ASC, added_at ASC, id ASC"
     )]
     data.update(user=None, watchlists={}, threadVotes={}, entryVotes={},
                 totalThreadVotes={}, totalEntryVotes={})
@@ -377,6 +401,34 @@ def make_entry(data, user):
     }
 
 
+def decode_validated_image(data):
+    mime = data.get("mime")
+    encoded = data.get("image")
+    require(isinstance(encoded, str) and len(encoded) <= 1_398_104)
+    try:
+        image = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        raise RequestError(400, "invalidGalleryImage") from None
+    valid = (
+        (mime == "image/png" and image.startswith(b"\x89PNG\r\n\x1a\n"))
+        or (mime == "image/jpeg" and image.startswith(b"\xff\xd8\xff"))
+        or (mime == "image/webp" and image.startswith(b"RIFF") and image[8:12] == b"WEBP")
+    )
+    require(valid and len(image) <= 1_048_576, 400, "invalidGalleryImage")
+    return mime, image
+
+
+def normalize_slider_order(db, ordered_ids=None):
+    if ordered_ids is None:
+        ordered_ids = [
+            row["id"] for row in db.execute(
+                "SELECT id FROM home_slider ORDER BY sort_order ASC, added_at ASC, id ASC"
+            )
+        ]
+    for index, slide_id in enumerate(ordered_ids):
+        db.execute("UPDATE home_slider SET sort_order = ? WHERE id = ?", (index, slide_id))
+
+
 def editor_action(db, action, data):
     if action == "updatePost":
         target = data.get("id") or "post-" + secrets.token_hex(12)
@@ -399,28 +451,40 @@ def editor_action(db, action, data):
         db.execute("DELETE FROM gallery WHERE id = ?", (checked_id(data.get("id")),))
     elif action == "addGallery":
         title = checked_text(data.get("title"), 160, 1)
-        mime = data.get("mime")
-        encoded = data.get("image")
-        require(isinstance(encoded, str) and len(encoded) <= 1_398_104)
-        try:
-            image = base64.b64decode(encoded, validate=True)
-        except (binascii.Error, ValueError):
-            raise RequestError(400, "invalidGalleryImage") from None
-        valid = (
-            (mime == "image/png" and image.startswith(b"\x89PNG\r\n\x1a\n"))
-            or (mime == "image/jpeg" and image.startswith(b"\xff\xd8\xff"))
-            or (mime == "image/webp" and image.startswith(b"RIFF") and image[8:12] == b"WEBP")
-        )
-        require(valid and len(image) <= 1_048_576, 400, "invalidGalleryImage")
+        mime, image = decode_validated_image(data)
         db.execute("INSERT INTO gallery VALUES (?, ?, ?, ?, ?)",
                    ("image-" + secrets.token_hex(12), title, mime, image, timestamp()))
+    elif action == "addSlider":
+        title = checked_text(data.get("title", ""), 160)
+        mime, image = decode_validated_image(data)
+        next_order = db.execute("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM home_slider").fetchone()["next_order"]
+        db.execute(
+            "INSERT INTO home_slider (id, title, mime, image, sort_order, added_at) VALUES (?, ?, ?, ?, ?, ?)",
+            ("slide-" + secrets.token_hex(12), title, mime, image, next_order, timestamp()),
+        )
+    elif action == "deleteSlider":
+        db.execute("DELETE FROM home_slider WHERE id = ?", (checked_id(data.get("id")),))
+        normalize_slider_order(db)
+    elif action == "moveSlider":
+        slide_id = checked_id(data.get("id"))
+        direction = data.get("direction")
+        require(direction in ("up", "down"))
+        ids = [row["id"] for row in db.execute(
+            "SELECT id FROM home_slider ORDER BY sort_order ASC, added_at ASC, id ASC"
+        )]
+        require(slide_id in ids, 404, "invalidData")
+        idx = ids.index(slide_id)
+        swap_idx = idx - 1 if direction == "up" else idx + 1
+        if 0 <= swap_idx < len(ids):
+            ids[idx], ids[swap_idx] = ids[swap_idx], ids[idx]
+            normalize_slider_order(db, ids)
 
 
 def mutate(db, user, action, data):
     require(user, 401, "authLoginRequired")
     if action in ADMIN_ACTIONS:
         require(user["role"] == "admin", 403, "adminOnlyWarning")
-    if action in {"updatePost", "deletePost", "addGallery", "deleteGallery"}:
+    if action in {"updatePost", "deletePost", "addGallery", "deleteGallery", "addSlider", "deleteSlider", "moveSlider"}:
         editor_action(db, action, data)
         return {}
     content = read_content(db)
@@ -571,10 +635,11 @@ class Handler(BaseHTTPRequestHandler):
         if path in PUBLIC:
             filename, mime = PUBLIC[path]
             self.respond(200, (ROOT / filename).read_bytes(), mime)
-        elif re.fullmatch(r"/gallery/image-[a-f0-9]{24}", path):
+        elif (match := re.fullmatch(r"/(gallery/image|slider/slide)-[a-f0-9]{24}", path)):
+            table = "gallery" if path.startswith("/gallery/") else "home_slider"
             db = database()
             try:
-                row = db.execute("SELECT mime, image FROM gallery WHERE id = ?", (path.rsplit("/", 1)[1],)).fetchone()
+                row = db.execute(f"SELECT mime, image FROM {table} WHERE id = ?", (path.rsplit("/", 1)[1],)).fetchone()
                 if row:
                     self.respond(200, bytes(row["image"]), row["mime"])
                 else:
@@ -598,9 +663,12 @@ class Handler(BaseHTTPRequestHandler):
                 elif path == "/api/state":
                     data = snapshot(db, self.user(db))
                 else:
+                    user = self.user(db)
                     data = json.loads(db.execute(
                         "SELECT body FROM initial_content WHERE id = 1"
                     ).fetchone()["body"])
+                    if not user:
+                        data["movies"] = [redact_movie(movie) for movie in data["movies"]]
                     content = read_content(db)
                     data["threads"] = visible_threads(
                         data["threads"], set(content["deletedThreadIds"]), set(content["deletedEntryIds"])
