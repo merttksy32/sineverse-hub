@@ -1,5 +1,7 @@
 """Local SineEvren server. Run with Python 3.10 or newer."""
 import argparse
+import base64
+import binascii
 import getpass
 import hashlib
 import json
@@ -9,7 +11,7 @@ import secrets
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +33,7 @@ PUBLIC = {
     "/": ("index.html", "text/html"),
     "/index.html": ("index.html", "text/html"),
     "/styles.css": ("styles.css", "text/css"),
+    "/marvel-background.webp": ("marvel-background.webp", "image/webp"),
     **{f"/{name}.js": (f"{name}.js", "text/javascript") for name in ("app", "data", "i18n")},
 }
 EMPTY = {
@@ -40,7 +43,7 @@ EMPTY = {
 }
 ADMIN_ACTIONS = {
     "movie", "deleteMovie", "category", "deleteCategory", "pinThread",
-    "deleteThread", "deleteEntry", "importCatalog",
+    "deleteThread", "deleteEntry", "importCatalog", "updatePost", "deletePost", "addGallery", "deleteGallery",
 }
 BADGES = {"Team Marvel", "Team DC", "Sinefil"}
 TTL = 7 * 24 * 3600
@@ -124,6 +127,14 @@ def initialize(db):
         );
         CREATE TABLE IF NOT EXISTS watchlist (
             uid TEXT NOT NULL REFERENCES users(id), movie TEXT NOT NULL, PRIMARY KEY(uid, movie)
+        );
+        CREATE TABLE IF NOT EXISTS editorial_posts (
+            id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL,
+            event_date TEXT NOT NULL, description TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS gallery (
+            id TEXT PRIMARY KEY, title TEXT NOT NULL, mime TEXT NOT NULL,
+            image BYTEA NOT NULL, added_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS votes (
             uid TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL,
@@ -211,6 +222,12 @@ def snapshot(db, user):
         tid: [entry for entry in entries if entry["id"] not in deleted_entries]
         for tid, entries in data["customEntries"].items() if tid not in deleted_threads
     }
+    data["editorialPosts"] = [dict(row) for row in db.execute(
+        "SELECT id, kind, title, event_date, description FROM editorial_posts ORDER BY event_date DESC, id"
+    )]
+    data["gallery"] = [dict(row) for row in db.execute(
+        "SELECT id, title FROM gallery ORDER BY added_at DESC, id"
+    )]
     data.update(user=None, watchlists={}, threadVotes={}, entryVotes={},
                 totalThreadVotes={}, totalEntryVotes={})
     totals = {"thread": data["totalThreadVotes"], "entry": data["totalEntryVotes"]}
@@ -295,6 +312,7 @@ def movie_data(payload, mid, categories):
     movie["trailerUrl"] = f"https://www.youtube.com/watch?v={video}" if video else ""
     movie["trailerId"] = video
     movie["moods"] = string_list(payload.get("moods"))
+    movie["cast"] = string_list(payload.get("cast", []))
     movie["keyCharacters"] = string_list(payload.get("keyCharacters"))
     genres = payload.get("genres")
     require(isinstance(genres, dict))
@@ -359,10 +377,52 @@ def make_entry(data, user):
     }
 
 
+def editor_action(db, action, data):
+    if action == "updatePost":
+        target = data.get("id") or "post-" + secrets.token_hex(12)
+        checked_id(target)
+        kind = data.get("kind")
+        require(kind in ("news", "film", "series"))
+        title = checked_text(data.get("title"), 160, 1)
+        raw_date = checked_text(data.get("date"), 10, 10)
+        event_date = date.fromisoformat(raw_date).isoformat()
+        description = checked_text(data.get("description"), 2000)
+        db.execute(
+            "INSERT INTO editorial_posts VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) "
+            "DO UPDATE SET kind = excluded.kind, title = excluded.title, "
+            "event_date = excluded.event_date, description = excluded.description",
+            (target, kind, title, event_date, description),
+        )
+    elif action == "deletePost":
+        db.execute("DELETE FROM editorial_posts WHERE id = ?", (checked_id(data.get("id")),))
+    elif action == "deleteGallery":
+        db.execute("DELETE FROM gallery WHERE id = ?", (checked_id(data.get("id")),))
+    elif action == "addGallery":
+        title = checked_text(data.get("title"), 160, 1)
+        mime = data.get("mime")
+        encoded = data.get("image")
+        require(isinstance(encoded, str) and len(encoded) <= 1_398_104)
+        try:
+            image = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError):
+            raise RequestError(400, "invalidGalleryImage") from None
+        valid = (
+            (mime == "image/png" and image.startswith(b"\x89PNG\r\n\x1a\n"))
+            or (mime == "image/jpeg" and image.startswith(b"\xff\xd8\xff"))
+            or (mime == "image/webp" and image.startswith(b"RIFF") and image[8:12] == b"WEBP")
+        )
+        require(valid and len(image) <= 1_048_576, 400, "invalidGalleryImage")
+        db.execute("INSERT INTO gallery VALUES (?, ?, ?, ?, ?)",
+                   ("image-" + secrets.token_hex(12), title, mime, image, timestamp()))
+
+
 def mutate(db, user, action, data):
     require(user, 401, "authLoginRequired")
     if action in ADMIN_ACTIONS:
         require(user["role"] == "admin", 403, "adminOnlyWarning")
+    if action in {"updatePost", "deletePost", "addGallery", "deleteGallery"}:
+        editor_action(db, action, data)
+        return {}
     content = read_content(db)
     movies, categories, threads, entries = identifiers(content)
     target = data.get("id", "")
@@ -480,7 +540,7 @@ class Handler(BaseHTTPRequestHandler):
     def respond(self, status, body, mime="application/json", cookie=None):
         payload = json.dumps(body).encode() if mime == "application/json" else body
         self.send_response(status)
-        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Content-Type", mime if mime.startswith("image/") else mime + "; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -511,6 +571,16 @@ class Handler(BaseHTTPRequestHandler):
         if path in PUBLIC:
             filename, mime = PUBLIC[path]
             self.respond(200, (ROOT / filename).read_bytes(), mime)
+        elif re.fullmatch(r"/gallery/image-[a-f0-9]{24}", path):
+            db = database()
+            try:
+                row = db.execute("SELECT mime, image FROM gallery WHERE id = ?", (path.rsplit("/", 1)[1],)).fetchone()
+                if row:
+                    self.respond(200, bytes(row["image"]), row["mime"])
+                else:
+                    self.respond(404, {"error": "invalidData"})
+            finally:
+                db.close()
         elif path in {"/api/state", "/api/initial-content", "/api/admin/members"}:
             db = database()
             try:
@@ -588,6 +658,18 @@ class Handler(BaseHTTPRequestHandler):
                     db.execute("DELETE FROM sessions WHERE token = ?", (self.session_token(),))
                     user = None
                     cookie = self.cookie_header("", 0)
+                elif path == "/api/password":
+                    require(user, 401, "authLoginRequired")
+                    current, new = data.get("current"), data.get("new")
+                    require(isinstance(new, str) and 8 <= len(new) <= 128, 400, "authShortPass")
+                    require(isinstance(current, str) and len(current) <= 128, 400, "wrongCurrentPassword")
+                    saved = user["password"]
+                    require(secrets.compare_digest(saved, password_hash(current, saved.split("$")[0])),
+                            400, "wrongCurrentPassword")
+                    require(current != new, 400, "samePassword")
+                    db.execute("UPDATE users SET password = ? WHERE id = ?", (password_hash(new), user["id"]))
+                    db.execute("DELETE FROM sessions WHERE uid = ?", (user["id"],))
+                    cookie = self.new_session(db, user["id"])
                 elif path == "/api/profile":
                     require(user, 401, "authLoginRequired")
                     name, badge = user_fields(data)
@@ -637,7 +719,7 @@ def main():
     finally:
         db.close()
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
-        print(f"SineEvren: http://127.0.0.1:{server.server_port}/", flush=True)
+        print(f"SineComic: http://127.0.0.1:{server.server_port}/", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SineEvren / CineVerse — Marvel, DC, Film Önerileri & Forum</title>
+  <title>SineComic — Marvel, DC, Film Önerileri & Forum</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -15,19 +15,10 @@
     <div class="container topbar-inner">
       <button class="brand" id="brandBtn" type="button" aria-label="Home">
         <span class="brand-logo" aria-hidden="true">
-          <svg width="26" height="26" viewBox="0 0 28 28" fill="none">
-            <rect x="2" y="4" width="24" height="20" rx="5" fill="url(#brandGrad)" />
-            <path d="M11 10L19 14L11 18V10Z" fill="#fff" />
-            <defs>
-              <linearGradient id="brandGrad" x1="2" y1="4" x2="26" y2="24" gradientUnits="userSpaceOnUse">
-                <stop stop-color="#e62429" />
-                <stop offset="1" stop-color="#0476f2" />
-              </linearGradient>
-            </defs>
-          </svg>
+          <span class="brand-mark">SC</span>
         </span>
         <span class="brand-text">
-          <strong data-i18n="brandName">SineEvren</strong>
+          <strong data-i18n="brandName">SineComic</strong>
           <small data-i18n="brandTag">Marvel • DC • Film Topluluğu</small>
         </span>
       </button>
@@ -36,6 +27,8 @@
         <button class="nav-btn active" data-view="discover" data-i18n="navDiscover" type="button">Keşfet</button>
         <button class="nav-btn" data-view="universes" data-i18n="navUniverses" type="button">Marvel &amp; DC Rehberi</button>
         <button class="nav-btn" data-view="movies" data-i18n="navMovies" type="button">Öneriler &amp; Özetler</button>
+        <button class="nav-btn" data-view="updates" data-i18n="navUpdates" type="button">Güncel</button>
+        <button class="nav-btn" data-view="gallery" data-i18n="navGallery" type="button">Galeri</button>
         <button class="nav-btn" data-view="forum" data-i18n="navForum" type="button">Tartışma Forumu</button>
         <button class="nav-btn nav-btn-admin hidden" id="adminNavBtn" data-view="admin" data-i18n="navAdmin" type="button">Admin</button>
       </nav>
@@ -55,7 +48,9 @@
           <span class="count-badge" id="watchlistCountBadge">0</span>
         </button>
 
-        <button class="pill-btn btn-primary" id="openAuthBtn" type="button" data-i18n="authLoginRegisterBtn">Giriş Yap / Kayıt Ol</button>
+        <button class="pill-btn btn-primary" id="openAuthBtn" type="button" data-i18n="authLoginSubmit">Giriş Yap</button>
+        <button class="pill-btn" id="openRegisterBtn" type="button" data-i18n="headerRegister">Kayıt Ol</button>
+        <button class="pill-btn" id="openSettingsBtn" type="button" data-i18n="settingsTitle">Ayarlar</button>
 
         <button class="pill-btn profile-pill hidden" id="openProfileBtn" type="button">
           <span class="avatar-dot" id="headerAvatar">S</span>
@@ -77,14 +72,17 @@
     <!-- VIEW 1: DISCOVER / HOME -->
     <p id="startupStatus" role="status" data-i18n="startupStatus">Yükleniyor…</p>
     <section id="view-home" class="view">
-      <div class="panel start-screen">
-        <h1 data-i18n="brandName">SineEvren</h1>
-        <p class="muted" data-i18n="homeIntro"></p>
-        <div class="start-actions">
-          <button class="btn btn-primary" type="button" data-jump-view="movies" data-i18n="homeExplore"></button>
-          <button class="btn btn-ghost" id="homeLogin" type="button" data-i18n="authLoginSubmit"></button>
-          <button class="btn btn-ghost" id="homeRegister" type="button" data-i18n="authRegisterSubmit"></button>
+      <div class="home-hero">
+        <div class="home-hero-content">
+          <h1 data-i18n="brandName">SineComic</h1>
+          <p data-i18n="homeIntro"></p>
+          <div class="start-actions">
+            <button class="btn btn-primary" type="button" data-jump-view="movies" data-i18n="homeExplore"></button>
+            <button class="btn btn-ghost" type="button" data-jump-view="updates" data-i18n="navUpdates"></button>
+            <button class="btn btn-ghost" id="homeRegister" type="button" data-i18n="headerRegister"></button>
+          </div>
         </div>
+        <div class="home-movies" id="homeMoviePicks"></div>
       </div>
     </section>
     <section id="view-dashboard" class="view">
@@ -203,20 +201,28 @@
         <p class="muted" data-i18n="moviesSubtitle"></p>
       </div>
 
-      <div class="toolbar">
-        <div class="filter-pills" id="movieFilterPills"></div>
-
-        <div class="toolbar-right">
-          <select id="movieSortSelect" class="select-input compact">
+      <div class="catalog-layout">
+        <aside class="panel catalog-filters">
+          <h2 data-i18n="filterHeading">Filtreler</h2>
+          <div class="filter-pills" id="movieFilterPills"></div>
+          <label for="movieSortSelect" data-i18n="sortHeading">Sırala</label>
+          <select id="movieSortSelect" class="select-input">
             <option value="rating" data-i18n="sortRating">Puana Göre</option>
             <option value="year" data-i18n="sortYear">Yıla Göre</option>
           </select>
-        </div>
+        </aside>
+        <div class="movies-grid" id="moviesGrid"></div>
       </div>
-
-      <div class="movies-grid" id="moviesGrid"></div>
     </section>
 
+    <section id="view-updates" class="view">
+      <div class="section-head"><h1 data-i18n="navUpdates">Güncel</h1></div>
+      <div id="updatesContent"></div>
+    </section>
+    <section id="view-gallery" class="view">
+      <div class="section-head"><h1 data-i18n="navGallery">Galeri</h1></div>
+      <div class="gallery-grid" id="galleryContent"></div>
+    </section>
     <!-- VIEW 4: DISCUSSION FORUM (REDDIT / EKSI HYBRID) -->
     <section id="view-forum" class="view">
       <div class="section-head forum-head">
@@ -262,6 +268,7 @@
           <button class="seg-btn active" data-atab="add" type="button" data-i18n="adminTabAdd">+ Film Ekle / Düzenle</button>
           <button class="seg-btn" data-atab="catalog" type="button" data-i18n="adminTabCatalog">Film Kataloğu</button>
           <button class="seg-btn" data-atab="categories" type="button" data-i18n="adminTabCategories">Kategoriler &amp; Evrenler</button>
+          <button class="seg-btn" data-atab="editor" type="button" data-i18n="adminEditor">Güncel &amp; Galeri</button>
           <button class="seg-btn" data-atab="members" type="button" data-i18n="adminTabMembers">Üyeler</button>
           <button class="seg-btn" data-atab="moderation" type="button" data-i18n="adminTabModeration">Forum &amp; Yedekleme</button>
         </div>
@@ -395,6 +402,36 @@
             <button type="submit" class="btn btn-primary btn-sm" data-i18n="saveProfileBtn">Kaydet</button>
           </div>
         </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-card modal-sm">
+      <button class="modal-close" data-close-modal="settingsModal" type="button" aria-label="Close">✕</button>
+      <h2 id="settingsTitle" data-i18n="settingsTitle">Ayarlar</h2>
+      <div class="form-field settings-theme">
+        <label for="themeSelect" data-i18n="settingsTheme">Tema</label>
+        <select class="select-input" id="themeSelect">
+          <option value="dark" data-i18n="themeDark">Koyu</option>
+          <option value="light" data-i18n="themeLight">Açık</option>
+        </select>
+      </div>
+      <form id="passwordForm" class="stack-form hidden">
+        <h3 data-i18n="changePassword">Şifreyi değiştir</h3>
+        <div class="form-field">
+          <label for="currentPassword" data-i18n="currentPasswordLabel">Mevcut şifre</label>
+          <input id="currentPassword" type="password" autocomplete="current-password" maxlength="128" required />
+        </div>
+        <div class="form-field">
+          <label for="newPassword" data-i18n="newPasswordLabel">Yeni şifre</label>
+          <input id="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required />
+        </div>
+        <div class="form-field">
+          <label for="confirmPassword" data-i18n="confirmPasswordLabel">Yeni şifreyi tekrar yaz</label>
+          <input id="confirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required />
+        </div>
+        <button type="submit" class="btn btn-primary" data-i18n="savePassword">Şifreyi güncelle</button>
       </form>
     </div>
   </div>

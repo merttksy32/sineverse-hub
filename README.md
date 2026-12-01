@@ -1,4 +1,4 @@
-# SineEvren
+# SineComic
 
 ## Windows'ta başlatma
 
@@ -76,3 +76,19 @@ Admin hesabı veritabanında kalır. `DATABASE_URL` ayarını koru.
 Yerelde elle eklediğin filmleri aktarmak istersen admin panelinden katalog JSON’u
 indir ve yayın sürümünde içe aktar. Katalog aktarımı kullanıcıları, oturumları ve
 forum mesajlarını taşımaz.
+
+
+## SineComic güncellemesi
+
+ZIP içindeki dosyaları mevcut `sineverse-hub` deposunun ana klasörüne yükle.
+Render'ın bağlı olduğu dalda commit oluştur. Mevcut Render servisini ve Neon
+veritabanını kullan. Başlangıçta yeni Güncel ve Galeri tabloları otomatik oluşur.
+
+- **Admin → Film Ekle / Düzenle → Oyuncular:** Her satıra bir oyuncu ve
+  istersen oynadığı rolü yaz. Film detayında oyuncular bölümü açılır.
+- **Admin → Güncel & Galeri:** Haber, film veya dizi kaydı ekle, düzenle ya da sil.
+  Film ve diziler tarihi gelince Yakında bölümünden Yayınlanan bölümüne geçer.
+  Tarihler Türkiye saatine göre değerlendirilir. İçerikleri panelden girersin.
+- Aynı sekmeden galeriye en fazla 1 MB boyutunda JPG, PNG ya da WebP yükle.
+- **Ayarlar:** Açık ve koyu tema tercihi tarayıcıda saklanır. Şifre güncellemek
+  için mevcut şifre gerekir. Güncelleme diğer oturumları sonlandırır.

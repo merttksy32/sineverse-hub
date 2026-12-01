@@ -6,12 +6,19 @@
   const I18N = window.APP_I18N;
   const state = {
     lang: localStorage.getItem("sineverse_language") === "en" ? "en" : "tr",
-    user: null, watchlists: {}, customCategories: [], customMovies: [], movieOverrides: {},
+    user: null, editorialPosts: [], gallery: [], watchlists: {}, customCategories: [], customMovies: [], movieOverrides: {},
     deletedMovieIds: [], customThreads: [], customEntries: {}, deletedThreadIds: [],
     deletedEntryIds: [], pinnedThreadIds: [], threadVotes: {}, entryVotes: {},
     totalThreadVotes: {}, totalEntryVotes: {}
   };
   let pending = false;
+  const themeSelect = document.getElementById("themeSelect");
+  function setTheme(value) {
+    const theme = value === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = theme;
+    themeSelect.value = theme;
+  }
+  setTheme(localStorage.getItem("sinecomic_theme"));
   let mutationVersion = 0;
 
   let ui = {
@@ -285,6 +292,8 @@
     const wl = getCurrentWatchlist();
     document.getElementById("watchlistCountBadge").textContent = String(wl.length);
     document.getElementById("openAuthBtn").classList.toggle("hidden", Boolean(user));
+    document.getElementById("openRegisterBtn").classList.toggle("hidden", Boolean(user));
+    document.getElementById("passwordForm").classList.toggle("hidden", !user);
     document.getElementById("openProfileBtn").classList.toggle("hidden", !user);
     document.getElementById("adminNavBtn").classList.toggle("hidden", !isAdmin());
     if (!isAdmin()) document.getElementById("adminPanelContent").replaceChildren();
@@ -327,6 +336,12 @@
     } else if (viewName === "dashboard") {
       document.getElementById("dashboardGreeting").textContent = t("dashboardGreeting").replace("{name}", getCurrentUser().username);
       document.getElementById("dashboardAdmin").classList.toggle("hidden", !isAdmin());
+    } else if (viewName === "home") {
+      renderHomeMovies();
+    } else if (viewName === "updates") {
+      renderUpdates();
+    } else if (viewName === "gallery") {
+      renderGallery();
     } else if (viewName === "discover") {
       renderDiscover();
     }
@@ -528,6 +543,7 @@
 
   function renderUniverseGuide() {
     const container = document.getElementById("universeGuideContainer");
+    container.classList.toggle("marvel-guide-background", ui.universeTab === "marvel");
     document.querySelectorAll("#universeTabButtons .seg-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.utab === ui.universeTab);
     });
@@ -784,6 +800,11 @@
         </div>
       </div>
 
+      ${m.cast?.length ? `
+        <div class="modal-section">
+          <h4>${esc(t("movieCast"))}</h4>
+          <ul class="cast-list">${m.cast.map((person) => `<li>${esc(person)}</li>`).join("")}</ul>
+        </div>` : ""}
       <div class="modal-section">
         <h4>${esc(t("modalCharacters"))}</h4>
         <div class="genre-row">
@@ -1060,6 +1081,137 @@
     return `<button class="btn btn-danger-outline btn-sm" data-adm-del-${kind}="${esc(id)}" type="button">${esc(t(label))}</button>`;
   }
 
+  function renderHomeMovies() {
+    const movies = getAllMovies().slice(0, 3);
+    document.getElementById("homeMoviePicks").innerHTML = movies.map((movie) => `
+      <button class="home-movie" type="button" data-open-movie="${esc(movie.id)}" style="${getPosterStyle(movie)}">
+        <small>${esc(movie.year)}</small>
+        <strong>${esc(movie.title)}</strong>
+      </button>`).join("");
+  }
+
+  function calendarLabel(value) {
+    return new Intl.DateTimeFormat(state.lang, { dateStyle: "medium", timeZone: "UTC" })
+      .format(new Date(value + "T00:00:00Z"));
+  }
+
+  function renderUpdates() {
+    const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Istanbul" });
+    const items = state.editorialPosts;
+    const groups = [
+      ["updatesUpcoming", items.filter((post) => post.kind !== "news" && post.event_date > today).reverse()],
+      ["updatesReleased", items.filter((post) => post.kind !== "news" && post.event_date <= today)],
+      ["updatesNews", items.filter((post) => post.kind === "news" && post.event_date <= today)]
+    ];
+    document.getElementById("updatesContent").innerHTML = groups.map(([heading, posts]) => `
+      <section class="editorial-group">
+        <h2>${esc(t(heading))}</h2>
+        ${posts.length ? `<div class="editorial-grid">${posts.map((post) => `
+          <article class="panel editorial-card">
+            <small class="muted">${esc(t("editorKind_" + post.kind))} · ${esc(calendarLabel(post.event_date))}</small>
+            <h3>${esc(post.title)}</h3>
+            ${post.description ? `<p>${esc(post.description)}</p>` : ""}
+          </article>`).join("")}</div>` : `<p class="muted">${esc(t("editorEmpty"))}</p>`}
+      </section>`).join("");
+  }
+
+  function renderGallery() {
+    document.getElementById("galleryContent").innerHTML = state.gallery.length ? state.gallery.map((image) => `
+      <figure class="panel gallery-photo">
+        <img loading="lazy" src="/gallery/${esc(image.id)}" alt="${esc(image.title)}" />
+        <figcaption>${esc(image.title)}</figcaption>
+      </figure>`).join("") : `<p class="muted">${esc(t("galleryEmpty"))}</p>`;
+  }
+
+  function renderContentEditor(container, post = null) {
+    container.innerHTML = `
+      <div class="editorial-grid">
+        <section class="panel">
+          <h3>${esc(t("navUpdates"))}</h3>
+          <form id="editorPostForm" class="stack-form">
+            <label for="editorTitle">${esc(t("editorTitle"))}</label>
+            <input id="editorTitle" type="text" value="${esc(post?.title || "")}" maxlength="160" required />
+            <label for="editorKind">${esc(t("editorKind"))}</label>
+            <select class="select-input" id="editorKind">
+              ${["news", "film", "series"].map((kind) => `<option value="${kind}" ${post?.kind === kind ? "selected" : ""}>${esc(t("editorKind_" + kind))}</option>`).join("")}
+            </select>
+            <label for="editorDate">${esc(t("editorDate"))}</label>
+            <input id="editorDate" type="date" class="select-input" value="${esc(post?.event_date || "")}" required />
+            <label for="editorDescription">${esc(t("editorDescription"))}</label>
+            <textarea id="editorDescription" rows="3" maxlength="2000">${esc(post?.description || "")}</textarea>
+            <div class="start-actions">
+              <button type="submit" class="btn btn-primary">${esc(t("saveProfileBtn"))}</button>
+              ${post ? `<button type="button" class="btn btn-ghost" id="editorCancel">${esc(t("adminCancelEdit"))}</button>` : ""}
+            </div>
+          </form>
+          <ul class="editorial-list">
+          ${state.editorialPosts.map((item) => `<li><span>${esc(item.title)}</span>
+            <button type="button" class="btn btn-ghost btn-sm" data-editor-edit="${esc(item.id)}">${esc(t("editBtn"))}</button>
+            <button type="button" class="btn btn-danger-outline btn-sm" data-editor-delete="${esc(item.id)}">${esc(t("deleteBtn"))}</button>
+          </li>`).join("")}
+          </ul>
+        </section>
+        <section class="panel">
+          <h3>${esc(t("navGallery"))}</h3>
+          <form id="editorGalleryForm" class="stack-form">
+            <label for="galleryTitle">${esc(t("editorTitle"))}</label>
+            <input type="text" id="galleryTitle" maxlength="160" required />
+            <label for="galleryFile">${esc(t("galleryFileLabel"))}</label>
+            <input type="file" id="galleryFile" accept="image/jpeg,image/png,image/webp" required />
+            <button type="submit" class="btn btn-primary">${esc(t("galleryAdd"))}</button>
+          </form>
+          <ul class="editorial-list">
+            ${state.gallery.map((item) => `<li><span>${esc(item.title)}</span>
+              <button type="button" class="btn btn-danger-outline btn-sm" data-gallery-delete="${esc(item.id)}">${esc(t("deleteBtn"))}</button>
+            </li>`).join("")}
+          </ul>
+        </section>
+      </div>`;
+    const refreshEditor = () => {
+      if (ui.activeView === "admin" && ui.adminTab === "editor") renderContentEditor(container);
+    };
+    container.querySelector("#editorCancel")?.addEventListener("click", refreshEditor);
+    container.querySelector("#editorPostForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const values = {
+        id: post?.id,
+        title: container.querySelector("#editorTitle").value,
+        kind: container.querySelector("#editorKind").value,
+        date: container.querySelector("#editorDate").value,
+        description: container.querySelector("#editorDescription").value
+      };
+      if (await action("updatePost", values)) refreshEditor();
+    });
+    container.querySelector("#editorGalleryForm").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const file = container.querySelector("#galleryFile").files[0];
+      const title = container.querySelector("#galleryTitle").value;
+      if (!file || file.size > 1048576) {
+        showToast(t("invalidGalleryImage"));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const image = String(reader.result).split(",", 2)[1];
+        if (await action("addGallery", { title, mime: file.type, image })) refreshEditor();
+      };
+      reader.onerror = () => showToast(t("invalidGalleryImage"));
+      reader.readAsDataURL(file);
+    });
+    container.querySelectorAll("[data-editor-edit]").forEach((button) => {
+      button.addEventListener("click", () => renderContentEditor(container,
+        state.editorialPosts.find((item) => item.id === button.dataset.editorEdit)));
+    });
+    container.querySelectorAll("[data-editor-delete], [data-gallery-delete]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        if (!window.confirm(t("editorConfirmDelete"))) return;
+        const isGallery = Boolean(button.dataset.galleryDelete);
+        const id = isGallery ? button.dataset.galleryDelete : button.dataset.editorDelete;
+        if (await action(isGallery ? "deleteGallery" : "deletePost", { id })) refreshEditor();
+      });
+    });
+  }
+
   function renderAdminView() {
     if (!isAdmin()) return;
 
@@ -1071,6 +1223,7 @@
     if (ui.adminTab === "add") renderAdminMovieForm(container);
     else if (ui.adminTab === "catalog") renderAdminCatalog(container);
     else if (ui.adminTab === "categories") renderAdminCategories(container);
+    else if (ui.adminTab === "editor") renderContentEditor(container);
     else if (ui.adminTab === "members") renderAdminMembers(container);
     else renderAdminModeration(container);
   }
@@ -1200,6 +1353,10 @@
           </div>
 
           <div class="form-field">
+            <label for="admCast">${esc(t("movieCast"))}</label>
+            <textarea id="admCast" rows="3" placeholder="${esc(t("movieCastHint"))}">${esc((editing?.cast || []).join("\n"))}</textarea>
+          </div>
+          <div class="form-field">
             <label for="admTagline">${esc(t("fieldTagline"))}</label>
             <input id="admTagline" type="text" value="${esc(val(editing?.tagline))}" />
           </div>
@@ -1309,6 +1466,7 @@
         universeImpact: { tr: impactMain, en: impactMain },
         watchOrderNote: { tr: watchNoteMain, en: watchNoteMain },
         keyCharacters: charsArr,
+        cast: document.getElementById("admCast").value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
         whyWatch: { tr: whyMain, en: whyEn }
       };
 
@@ -1512,7 +1670,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `sineverse-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `sinecomic-backup-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(url);
       showToast(t("toastExportDone"));
@@ -1609,7 +1767,6 @@
   // ---------------- EVENT WIRING ----------------
   function bindEvents() {
     document.getElementById("brandBtn").addEventListener("click", startView);
-    document.getElementById("homeLogin").addEventListener("click", () => openAuthModal("login"));
     document.getElementById("homeRegister").addEventListener("click", () => openAuthModal("register"));
     document.getElementById("dashboardList").addEventListener("click", openWatchlistModal);
 
@@ -1723,6 +1880,29 @@
 
     // Auth modal & profile controls
     document.getElementById("openAuthBtn").addEventListener("click", () => openAuthModal("login"));
+    document.getElementById("openRegisterBtn").addEventListener("click", () => openAuthModal("register"));
+    document.getElementById("openSettingsBtn").addEventListener("click", () => {
+      document.getElementById("passwordForm").reset();
+      openModal("settingsModal");
+    });
+    themeSelect.addEventListener("change", () => {
+      setTheme(themeSelect.value);
+      localStorage.setItem("sinecomic_theme", themeSelect.value);
+    });
+    document.getElementById("passwordForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const current = document.getElementById("currentPassword").value;
+      const newPassword = document.getElementById("newPassword").value;
+      if (newPassword !== document.getElementById("confirmPassword").value) {
+        showToast(t("passwordMismatch"));
+        return;
+      }
+      if (await api("password", { current, new: newPassword })) {
+        form.reset();
+        showToast(t("passwordUpdated"));
+      }
+    });
 
     document.querySelectorAll("#authModalTabs .seg-btn").forEach((btn) => {
       btn.addEventListener("click", () => openAuthModal(btn.dataset.authtab));
