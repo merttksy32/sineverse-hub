@@ -573,6 +573,21 @@
 
   function renderUniverseGuide() {
     const container = document.getElementById("universeGuideContainer");
+    const tabs = document.getElementById("universeTabButtons");
+    const guideCategories = state.customCategories.filter((category) => category.guideTab);
+    tabs.querySelectorAll("[data-custom-guide]").forEach((button) => button.remove());
+    for (const category of guideCategories) {
+      const button = document.createElement("button");
+      button.className = "seg-btn";
+      button.type = "button";
+      button.dataset.utab = category.id;
+      button.dataset.customGuide = "";
+      button.textContent = loc(category.name);
+      tabs.insertBefore(button, tabs.querySelector('[data-utab="characters"]'));
+    }
+    if (!Array.from(tabs.querySelectorAll("[data-utab]")).some((button) => button.dataset.utab === ui.universeTab)) {
+      ui.universeTab = "marvel";
+    }
     container.classList.toggle("marvel-guide-background", ui.universeTab === "marvel");
     document.querySelectorAll("#universeTabButtons .seg-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.utab === ui.universeTab);
@@ -659,6 +674,21 @@
 
     const key = ui.universeTab;
     const guide = UNIVERSE_GUIDES[key];
+    const category = guideCategories.find((item) => item.id === key);
+    if (category) {
+      const movies = getAllMovies().filter((movie) => movie.universe === key);
+      container.innerHTML = `
+        <section class="panel">
+          <h2>${esc(loc(category.name))}</h2>
+          <p class="muted">${esc(loc(category.guideDescription))}</p>
+          ${movies.length ? `<div class="home-movies">
+            ${movies.map((movie) => `<button class="home-movie" type="button" style="${getPosterStyle(movie)}" data-open-movie="${esc(movie.id)}">
+              <strong>${esc(movie.title)}</strong><small>${esc(movie.year)}</small>
+            </button>`).join("")}
+          </div>` : `<p class="muted">${esc(t("guideCategoryEmpty"))}</p>`}
+        </section>`;
+      return;
+    }
 
     container.innerHTML = `
       <div class="guide-hero ${key}">
@@ -1805,7 +1835,7 @@
     });
   }
 
-  function renderAdminCategories(container) {
+  function renderAdminCategories(container, editing = null) {
     const cats = getAllCategories();
     const movies = getAllMovies();
 
@@ -1816,17 +1846,23 @@
           <form id="adminCategoryForm" class="stack-form">
             <div class="form-field">
               <label for="catNameTrInput">${esc(t("catNameTr"))}</label>
-              <input id="catNameTrInput" type="text" required placeholder="Örn: Star Wars / Türk Sineması / Korku" />
+              <input id="catNameTrInput" type="text" required maxlength="80" value="${esc(editing?.name.tr || "")}" placeholder="Star Wars" />
             </div>
             <div class="form-field">
               <label for="catNameEnInput">${esc(t("catNameEn"))}</label>
-              <input id="catNameEnInput" type="text" placeholder="Optional English Name" />
+              <input id="catNameEnInput" type="text" maxlength="80" value="${esc(editing?.name.en || "")}" />
             </div>
             <div class="form-field">
               <label for="catColorInput">${esc(t("catColor"))}</label>
-              <input id="catColorInput" type="color" value="#10b981" />
+              <input id="catColorInput" type="color" value="${esc(editing?.color || "#10b981")}" />
             </div>
-            <button class="btn btn-primary" type="submit">${esc(t("addCategoryBtn"))}</button>
+            <label class="checkbox-row"><input type="checkbox" id="catGuideTab" ${editing?.guideTab ? "checked" : ""} /> ${esc(t("showGuideCategory"))}</label>
+            <label for="catGuideTr">${esc(t("guideDescriptionTr"))}</label>
+            <textarea id="catGuideTr" rows="2" maxlength="2000">${esc(editing?.guideDescription?.tr || "")}</textarea>
+            <label for="catGuideEn">${esc(t("guideDescriptionEn"))}</label>
+            <textarea id="catGuideEn" rows="2" maxlength="2000">${esc(editing?.guideDescription?.en || "")}</textarea>
+            <button class="btn btn-primary" type="submit">${esc(t(editing ? "saveProfileBtn" : "addCategoryBtn"))}</button>
+            ${editing ? `<button class="btn btn-ghost" type="button" id="cancelCategoryEdit">${esc(t("adminCancelEdit"))}</button>` : ""}
           </form>
         </div>
 
@@ -1847,7 +1883,7 @@
                     ${
                       c.isSystem
                         ? ""
-                        : `<button class="btn btn-danger-outline btn-sm" data-adm-del-cat="${esc(c.id)}" type="button">${esc(t("deleteBtn"))}</button>`
+                        : `<div class="start-actions"><button class="btn btn-ghost btn-sm" data-edit-category="${esc(c.id)}" type="button">${esc(t("editBtn"))}</button><button class="btn btn-danger-outline btn-sm" data-adm-del-cat="${esc(c.id)}" type="button">${esc(t("deleteBtn"))}</button></div>`
                     }
                   </div>
                 `;
@@ -1858,13 +1894,21 @@
       </div>
     `;
 
+    container.querySelector("#cancelCategoryEdit")?.addEventListener("click", () => renderAdminCategories(container));
+    container.querySelectorAll("[data-edit-category]").forEach((button) => {
+      button.addEventListener("click", () => renderAdminCategories(container,
+        cats.find((category) => category.id === button.dataset.editCategory)));
+    });
     document.getElementById("adminCategoryForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const nameTr = document.getElementById("catNameTrInput").value.trim();
       const nameEn = document.getElementById("catNameEnInput").value.trim() || nameTr;
       const color = document.getElementById("catColorInput").value || "#10b981";
       if (!nameTr) return;
-      if (!(await action("category", { name: { tr: nameTr, en: nameEn }, color }))) return;
+      const tr = document.getElementById("catGuideTr").value.trim();
+      const en = document.getElementById("catGuideEn").value.trim() || tr;
+      const guideTab = document.getElementById("catGuideTab").checked;
+      if (!(await action("category", { id: editing?.id, name: { tr: nameTr, en: nameEn }, color, guideTab, guideDescription: { tr, en } }))) return;
       populateDynamicSelectors();
       showToast(t("toastCategoryAdded"));
       renderAdminCategories(container);
@@ -2117,11 +2161,11 @@
       }
     });
 
-    document.querySelectorAll("#universeTabButtons .seg-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        ui.universeTab = btn.dataset.utab;
-        renderUniverseGuide();
-      });
+    document.getElementById("universeTabButtons").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-utab]");
+      if (!button) return;
+      ui.universeTab = button.dataset.utab;
+      renderUniverseGuide();
     });
 
     document.getElementById("movieFilterPills").addEventListener("click", (e) => {

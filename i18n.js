@@ -1,6 +1,10 @@
 // Bilingual localization dictionary (TR / EN) for SineComic
 window.APP_I18N = {
   tr: {
+    showGuideCategory: "Rehberde sekme olarak göster",
+    guideDescriptionTr: "Rehber açıklaması (Türkçe)",
+    guideDescriptionEn: "Rehber açıklaması (İngilizce)",
+    guideCategoryEmpty: "Bu kategoriye henüz film eklenmedi.",
     siteTextScope: "Alan",
     siteTextAll: "Tüm metinler",
     siteTextNavbar: "Üst menü",
@@ -312,6 +316,10 @@ window.APP_I18N = {
     toastPinUpdated: "Başlık sabitleme durumu güncellendi."
   },
   en: {
+    showGuideCategory: "Show as a guide tab",
+    guideDescriptionTr: "Guide description (Turkish)",
+    guideDescriptionEn: "Guide description (English)",
+    guideCategoryEmpty: "No films in this category yet.",
     siteTextScope: "Area",
     siteTextAll: "All text",
     siteTextNavbar: "Top navigation",

@@ -358,7 +358,11 @@ def category_data(item, cid):
     require(isinstance(item, dict))
     color = checked_text(item.get("color"), 7)
     require(re.fullmatch(r"#[a-fA-F0-9]{6}", color))
-    return {"id": cid, "color": color, "name": localized(item.get("name"), 80, 1), "isSystem": False}
+    return {
+        "id": cid, "color": color, "name": localized(item.get("name"), 80, 1),
+        "isSystem": False, "guideTab": item.get("guideTab") is True,
+        "guideDescription": localized(item.get("guideDescription", {}), 2000),
+    }
 
 
 def checked_id(value):
@@ -563,8 +567,15 @@ def mutate(db, user, action, data):
         content["customMovies"] = [m for m in content["customMovies"] if m["id"] != target]
         db.execute("DELETE FROM watchlist WHERE movie = ?", (target,))
     elif action == "category":
-        cid = "cat-" + secrets.token_hex(12)
-        content["customCategories"].append(category_data(data, cid))
+        if target:
+            require(any(cat["id"] == target for cat in content["customCategories"]), 404)
+            updated = category_data(data, target)
+            content["customCategories"] = [
+                updated if cat["id"] == target else cat for cat in content["customCategories"]
+            ]
+        else:
+            cid = "cat-" + secrets.token_hex(12)
+            content["customCategories"].append(category_data(data, cid))
     elif action == "deleteCategory":
         require(target in categories and target not in SEED["categoryIds"])
         movie_categories = dict(SEED["movieCategories"])
