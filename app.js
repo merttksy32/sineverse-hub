@@ -6,6 +6,7 @@
   const I18N = window.APP_I18N;
   const state = {
     lang: localStorage.getItem("sineverse_language") === "en" ? "en" : "tr",
+    siteText: { tr: {}, en: {} },
     user: null, editorialPosts: [], gallery: [], sliderImages: [], watchlists: {}, customCategories: [], customMovies: [], movieOverrides: {},
     deletedMovieIds: [], customThreads: [], customEntries: {}, deletedThreadIds: [],
     deletedEntryIds: [], pinnedThreadIds: [], threadVotes: {}, entryVotes: {},
@@ -125,7 +126,7 @@
   }
 
   function t(key) {
-    return (I18N[state.lang] && I18N[state.lang][key]) || I18N.tr[key] || key;
+    return state.siteText[state.lang]?.[key] ?? ((I18N[state.lang] && I18N[state.lang][key]) || I18N.tr[key] || key);
   }
 
   function loc(val) {
@@ -236,6 +237,10 @@
   // ---------------- DYNAMIC CONTROLS & I18N ----------------
   function applyI18n() {
     document.documentElement.lang = state.lang;
+    document.title = t("sitePageTitle");
+    document.querySelectorAll("[data-i18n-aria]").forEach((el) => {
+      el.setAttribute("aria-label", t(el.dataset.i18nAria));
+    });
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       el.textContent = t(el.getAttribute("data-i18n"));
     });
@@ -1390,6 +1395,90 @@
     });
   }
 
+  function renderSiteTexts(container) {
+    container.innerHTML = `
+      <section class="panel">
+        <h2>${esc(t("siteTextTitle"))}</h2>
+        <form class="stack-form" id="siteTextForm">
+          <label for="siteTextLanguage">${esc(t("labelLanguage"))}</label>
+          <select id="siteTextLanguage" class="select-input"><option value="tr">Türkçe</option><option value="en">English</option></select>
+          <label for="siteTextScope">${esc(t("siteTextScope"))}</label>
+          <select id="siteTextScope" class="select-input">
+            <option value="all">${esc(t("siteTextAll"))}</option>
+            <option value="navbar">${esc(t("siteTextNavbar"))}</option>
+            <option value="buttons">${esc(t("siteTextButtons"))}</option>
+          </select>
+          <label for="siteTextSearch">${esc(t("siteTextSearch"))}</label>
+          <input id="siteTextSearch" type="text">
+          <label for="siteTextKey">${esc(t("siteTextChoose"))}</label>
+          <select id="siteTextKey" class="select-input" size="8"></select>
+          <label for="siteTextValue">${esc(t("siteTextValue"))}</label>
+          <textarea id="siteTextValue" rows="4" maxlength="4000" required></textarea>
+          <small id="siteTextDefault" class="muted"></small>
+          <div class="start-actions">
+            <button class="btn btn-primary" type="submit">${esc(t("saveProfileBtn"))}</button>
+            <button class="btn btn-ghost" type="button" id="siteTextReset">${esc(t("siteTextReset"))}</button>
+          </div>
+        </form>
+      </section>`;
+    const form = container.querySelector("#siteTextForm");
+    const lang = form.querySelector("#siteTextLanguage");
+    const search = form.querySelector("#siteTextSearch");
+    const scope = form.querySelector("#siteTextScope");
+    const navbarKeys = new Set(Array.from(document.querySelectorAll(".topbar [data-i18n]"), el => el.dataset.i18n));
+    const buttonKeys = new Set(Array.from(document.querySelectorAll("button[data-i18n], button [data-i18n]"), el => el.dataset.i18n));
+    scope.value = ui.textScope || "all";
+    const keys = form.querySelector("#siteTextKey");
+    const value = form.querySelector("#siteTextValue");
+    const reset = form.querySelector("#siteTextReset");
+    const submit = form.querySelector('[type="submit"]');
+    lang.value = ui.textLang || state.lang;
+    search.value = ui.textSearch || "";
+
+    function selectKey() {
+      const key = keys.value;
+      ui.textKey = key;
+      const original = I18N[lang.value][key] || I18N.tr[key] || I18N.en[key] || "";
+      const custom = state.siteText[lang.value][key];
+      value.value = custom ?? original;
+      value.disabled = submit.disabled = !key;
+      reset.disabled = custom === undefined;
+      form.querySelector("#siteTextDefault").textContent = key ? t("siteTextDefault") + " " + original : t("siteTextNoResults");
+    }
+
+    function filterKeys() {
+      const query = search.value.trim().toLocaleLowerCase(lang.value);
+      const available = Object.keys({...I18N.tr, ...I18N.en});
+      const matches = available.filter((key) => {
+        if (scope.value === "navbar") return navbarKeys.has(key);
+        if (scope.value === "buttons") return buttonKeys.has(key) || /Btn$|Submit$|^heroCta|^nav[A-Z]/.test(key);
+        return true;
+      }).map((key) => {
+        const original = I18N[lang.value][key] || I18N.tr[key] || I18N.en[key];
+        return { key, original, label: state.siteText[lang.value][key] ?? original };
+      }).filter(({key, original, label}) => [key, original, label].some(text => text.toLocaleLowerCase(lang.value).includes(query)));
+      keys.replaceChildren(...matches.map(({key, label}) => new Option(label.slice(0, 100) + " · " + key, key)));
+      keys.value = matches.some(({key}) => key === ui.textKey) ? ui.textKey : matches[0]?.key || "";
+      selectKey();
+    }
+    lang.addEventListener("change", () => { ui.textLang = lang.value; filterKeys(); });
+    scope.addEventListener("change", () => { ui.textScope = scope.value; filterKeys(); });
+    search.addEventListener("input", () => { ui.textSearch = search.value; filterKeys(); });
+    keys.addEventListener("change", selectKey);
+
+    async function save(resetText) {
+      if (!keys.value) return;
+      const saved = await action("siteText", { lang: lang.value, key: keys.value, reset: resetText, value: value.value });
+      if (!saved) return;
+      applyI18n();
+      if (ui.activeView === "admin" && ui.adminTab === "texts") renderSiteTexts(container);
+      showToast(t("siteTextSaved"));
+    }
+    form.addEventListener("submit", (e) => { e.preventDefault(); save(false); });
+    reset.addEventListener("click", () => save(true));
+    filterKeys();
+  }
+
   function renderAdminView() {
     if (!isAdmin()) return;
 
@@ -1402,6 +1491,7 @@
     else if (ui.adminTab === "catalog") renderAdminCatalog(container);
     else if (ui.adminTab === "categories") renderAdminCategories(container);
     else if (ui.adminTab === "editor") renderContentEditor(container);
+    else if (ui.adminTab === "texts") renderSiteTexts(container);
     else if (ui.adminTab === "members") renderAdminMembers(container);
     else renderAdminModeration(container);
   }
@@ -1817,7 +1907,7 @@
                     </div>
                   </div>
                   <details style="margin-top:8px">
-                    <summary class="muted" style="cursor:pointer;font-size:0.82rem">Entry'leri yönet (${th.entries.length})</summary>
+                    <summary class="muted" style="cursor:pointer;font-size:0.82rem">${esc(t("forumManageEntries"))} (${th.entries.length})</summary>
                     <div style="display:grid;gap:8px;margin-top:10px">
                       ${th.entries
                         .map(

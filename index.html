@@ -13,7 +13,7 @@
   <!-- Sticky Top Navigation -->
   <header class="topbar">
     <div class="container topbar-inner">
-      <button class="brand" id="brandBtn" type="button" aria-label="Home">
+      <button class="brand" id="brandBtn" type="button" aria-label="Home" data-i18n-aria="labelHome">
         <span class="brand-logo" aria-hidden="true">
           <span class="brand-mark">SC</span>
         </span>
@@ -23,7 +23,7 @@
         </span>
       </button>
 
-      <nav class="nav-links" aria-label="Main navigation">
+      <nav class="nav-links" aria-label="Main navigation" data-i18n-aria="labelNavigation">
         <button class="nav-btn active" data-view="discover" data-i18n="navDiscover" type="button">Keşfet</button>
         <button class="nav-btn" data-view="universes" data-i18n="navUniverses" type="button">Marvel &amp; DC Rehberi</button>
         <button class="nav-btn" data-view="movies" data-i18n="navMovies" type="button">Öneriler &amp; Özetler</button>
@@ -60,7 +60,7 @@
           </span>
         </button>
 
-        <div class="lang-switch" role="group" aria-label="Language">
+        <div class="lang-switch" role="group" aria-label="Language" data-i18n-aria="labelLanguage">
           <button class="lang-btn active" data-lang="tr" type="button">TR</button>
           <button class="lang-btn" data-lang="en" type="button">EN</button>
         </div>
@@ -86,10 +86,10 @@
         <div class="home-movies" id="homeMoviePicks"></div>
       </section>
       <div class="home-slider-wrap hidden" id="homeSliderWrap">
-        <div class="home-slider" id="homeSlider" role="region" aria-roledescription="carousel" aria-label="Galeri Slider">
+        <div class="home-slider" id="homeSlider" role="region" aria-roledescription="carousel" aria-label="Galeri Slider" data-i18n-aria="labelSlider">
           <div class="home-slider-track" id="homeSliderTrack"></div>
-          <button class="home-slider-arrow home-slider-prev" id="homeSliderPrev" type="button" aria-label="Önceki fotoğraf">‹</button>
-          <button class="home-slider-arrow home-slider-next" id="homeSliderNext" type="button" aria-label="Sonraki fotoğraf">›</button>
+          <button class="home-slider-arrow home-slider-prev" id="homeSliderPrev" type="button" aria-label="Önceki fotoğraf" data-i18n-aria="sliderPrev">‹</button>
+          <button class="home-slider-arrow home-slider-next" id="homeSliderNext" type="button" aria-label="Sonraki fotoğraf" data-i18n-aria="sliderNext">›</button>
           <div class="home-slider-dots" id="homeSliderDots"></div>
         </div>
       </div>
@@ -278,6 +278,7 @@
           <button class="seg-btn" data-atab="catalog" type="button" data-i18n="adminTabCatalog">Film Kataloğu</button>
           <button class="seg-btn" data-atab="categories" type="button" data-i18n="adminTabCategories">Kategoriler &amp; Evrenler</button>
           <button class="seg-btn" data-atab="editor" type="button" data-i18n="adminEditor">Güncel &amp; Galeri</button>
+          <button class="seg-btn" data-atab="texts" type="button" data-i18n="siteTextTitle">Site Metinleri</button>
           <button class="seg-btn" data-atab="members" type="button" data-i18n="adminTabMembers">Üyeler</button>
           <button class="seg-btn" data-atab="moderation" type="button" data-i18n="adminTabModeration">Forum &amp; Yedekleme</button>
         </div>
@@ -290,7 +291,7 @@
   <!-- MOVIE DETAIL & SPOILER SUMMARY MODAL -->
   <div class="modal-backdrop hidden" id="movieModal" role="dialog" aria-modal="true">
     <div class="modal-card modal-lg">
-      <button class="modal-close" data-close-modal="movieModal" type="button" aria-label="Close">✕</button>
+      <button class="modal-close" data-close-modal="movieModal" type="button" aria-label="Close" data-i18n-aria="labelClose">✕</button>
       <div id="movieModalBody"></div>
     </div>
   </div>
@@ -298,7 +299,7 @@
   <!-- NEW TOPIC MODAL -->
   <div class="modal-backdrop hidden" id="newTopicModal" role="dialog" aria-modal="true">
     <div class="modal-card">
-      <button class="modal-close" data-close-modal="newTopicModal" type="button" aria-label="Close">✕</button>
+      <button class="modal-close" data-close-modal="newTopicModal" type="button" aria-label="Close" data-i18n-aria="labelClose">✕</button>
       <h2 data-i18n="newTopicModalTitle">Yeni Tartışma Başlığı Aç</h2>
       <form id="newTopicForm" class="stack-form">
         <div class="form-field">
@@ -334,7 +335,7 @@
   <!-- CHARACTER DETAIL MODAL -->
   <div class="modal-backdrop hidden" id="characterModal" role="dialog" aria-modal="true">
     <div class="modal-card">
-      <button class="modal-close" data-close-modal="characterModal" type="button" aria-label="Close">✕</button>
+      <button class="modal-close" data-close-modal="characterModal" type="button" aria-label="Close" data-i18n-aria="labelClose">✕</button>
       <div id="characterModalBody"></div>
     </div>
   </div>
@@ -342,7 +343,7 @@
   <!-- AUTH (LOGIN / REGISTER) MODAL -->
   <div class="modal-backdrop hidden" id="authModal" role="dialog" aria-modal="true">
     <div class="modal-card modal-sm">
-      <button class="modal-close" data-close-modal="authModal" type="button" aria-label="Close">✕</button>
+      <button class="modal-close" data-close-modal="authModal" type="button" aria-label="Close" data-i18n-aria="labelClose">✕</button>
       <div class="segmented-tabs" id="authModalTabs" style="margin-bottom:14px">
         <button class="seg-btn active" data-authtab="login" type="button" data-i18n="authLoginTab">Giriş Yap</button>
         <button class="seg-btn" data-authtab="register" type="button" data-i18n="authRegisterTab">Kayıt Ol</button>
@@ -363,11 +364,11 @@
       <form id="registerForm" class="stack-form hidden">
         <div class="form-field">
           <label for="regUsernameInput" data-i18n="authUsername">Kullanıcı Adı</label>
-          <input id="regUsernameInput" type="text" maxlength="24" required placeholder="sinefil_mert" />
+          <input id="regUsernameInput" type="text" maxlength="24" required placeholder="sinefil_mert" data-i18n-placeholder="placeholderUsername" />
         </div>
         <div class="form-field">
           <label for="regEmailInput" data-i18n="authEmail">E-posta</label>
-          <input id="regEmailInput" type="email" autocomplete="email" required placeholder="ornek@mail.com" />
+          <input id="regEmailInput" type="email" autocomplete="email" required placeholder="ornek@mail.com" data-i18n-placeholder="placeholderEmail" />
         </div>
         <div class="form-field">
           <label for="regPassInput" data-i18n="authPassword">Şifre</label>
@@ -389,7 +390,7 @@
   <!-- PROFILE MODAL -->
   <div class="modal-backdrop hidden" id="profileModal" role="dialog" aria-modal="true">
     <div class="modal-card modal-sm">
-      <button class="modal-close" data-close-modal="profileModal" type="button" aria-label="Close">✕</button>
+      <button class="modal-close" data-close-modal="profileModal" type="button" aria-label="Close" data-i18n-aria="labelClose">✕</button>
       <h2 data-i18n="profileModalTitle">Hesabım</h2>
       <p id="profileRoleSummary" class="muted" style="font-size:0.86rem;margin-top:4px"></p>
       <form id="profileForm" class="stack-form">
@@ -417,7 +418,7 @@
 
   <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="modal-card modal-sm">
-      <button class="modal-close" data-close-modal="settingsModal" type="button" aria-label="Close">✕</button>
+      <button class="modal-close" data-close-modal="settingsModal" type="button" aria-label="Close" data-i18n-aria="labelClose">✕</button>
       <h2 id="settingsTitle" data-i18n="settingsTitle">Ayarlar</h2>
       <div class="form-field settings-theme">
         <label for="themeSelect" data-i18n="settingsTheme">Tema</label>
@@ -448,7 +449,7 @@
   <!-- WATCHLIST MODAL -->
   <div class="modal-backdrop hidden" id="watchlistModal" role="dialog" aria-modal="true">
     <div class="modal-card">
-      <button class="modal-close" data-close-modal="watchlistModal" type="button" aria-label="Close">✕</button>
+      <button class="modal-close" data-close-modal="watchlistModal" type="button" aria-label="Close" data-i18n-aria="labelClose">✕</button>
       <h2 data-i18n="watchlistModalTitle">İzleme Listem</h2>
       <div id="watchlistModalBody"></div>
     </div>

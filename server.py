@@ -45,7 +45,7 @@ EMPTY = {
 ADMIN_ACTIONS = {
     "movie", "deleteMovie", "category", "deleteCategory", "pinThread",
     "deleteThread", "deleteEntry", "importCatalog", "updatePost", "deletePost",
-    "addGallery", "deleteGallery", "addSlider", "deleteSlider", "moveSlider",
+    "addGallery", "deleteGallery", "addSlider", "deleteSlider", "moveSlider", "siteText",
 }
 BADGES = {"Team Marvel", "Team DC", "Sinefil"}
 TTL = 7 * 24 * 3600
@@ -113,6 +113,10 @@ def database():
 
 def initialize(db):
     db.executescript("""
+        CREATE TABLE IF NOT EXISTS site_text (
+            lang TEXT NOT NULL, text_key TEXT NOT NULL, value TEXT NOT NULL,
+            PRIMARY KEY (lang, text_key)
+        );
         CREATE TABLE IF NOT EXISTS users (
             id TEXT PRIMARY KEY, username TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
             email TEXT NOT NULL UNIQUE, password TEXT NOT NULL,
@@ -234,6 +238,9 @@ def redact_movie(movie):
 
 def snapshot(db, user):
     data = read_content(db)
+    data["siteText"] = {"tr": {}, "en": {}}
+    for row in db.execute("SELECT lang, text_key, value FROM site_text"):
+        data["siteText"][row["lang"]][row["text_key"]] = row["value"]
     deleted_threads = set(data["deletedThreadIds"])
     deleted_entries = set(data["deletedEntryIds"])
     data["customThreads"] = visible_threads(data["customThreads"], deleted_threads, deleted_entries)
@@ -485,6 +492,19 @@ def mutate(db, user, action, data):
     require(user, 401, "authLoginRequired")
     if action in ADMIN_ACTIONS:
         require(user["role"] == "admin", 403, "adminOnlyWarning")
+    if action == "siteText":
+        lang = data.get("lang")
+        key = data.get("key")
+        require(lang in ("tr", "en") and isinstance(key, str) and len(key) <= 100)
+        keys = re.findall(r"^    ([a-zA-Z][a-zA-Z0-9_]*):", (ROOT / "i18n.js").read_text(encoding="utf-8"), re.M)
+        require(key in keys)
+        if data.get("reset") is True:
+            db.execute("DELETE FROM site_text WHERE lang = ? AND text_key = ?", (lang, key))
+        else:
+            value = checked_text(data.get("value"), 4000, 1)
+            db.execute("INSERT INTO site_text VALUES (?, ?, ?) ON CONFLICT (lang, text_key) "
+                       "DO UPDATE SET value = excluded.value", (lang, key, value))
+        return {}
     if action in {"updatePost", "deletePost", "addGallery", "deleteGallery", "addSlider", "deleteSlider", "moveSlider"}:
         editor_action(db, action, data)
         return {}
