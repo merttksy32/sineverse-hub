@@ -336,7 +336,8 @@
       if (!getCurrentUser()) openAuthModal("login");
       return;
     }
-    if (viewName === "dashboard" && !getCurrentUser()) viewName = "home";
+    if (!getCurrentUser() && (viewName === "discover" || viewName === "dashboard")) {
+  viewName = "home";
     ui.activeView = viewName;
     document.querySelectorAll(".view").forEach((v) => {
       v.classList.toggle("active", v.id === `view-${viewName}`);
