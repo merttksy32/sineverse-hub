@@ -327,6 +327,15 @@ def movie_data(payload, mid, categories):
     category = payload.get("universe")
     require(isinstance(category, str) and category in categories)
     movie = {"id": mid, "title": checked_text(payload.get("title"), 160, 1), "universe": category}
+    kind = payload.get("mediaType", "film")
+    require(kind in ("film", "series"))
+    movie["mediaType"] = kind
+    if kind == "series":
+        for field in ("seasons", "episodes"):
+            number = payload.get(field)
+            require(number is None or type(number) is int and 1 <= number <= 100000)
+            movie[field] = number
+        require(movie["seasons"] is None or movie["episodes"] is None or movie["episodes"] >= movie["seasons"])
     for key, low, high in (("year", 1888, 2200), ("duration", 1, 1000), ("rating", 1, 10)):
         value = payload.get(key)
         require(type(value) in (int, float) and low <= value <= high)
@@ -361,6 +370,7 @@ def category_data(item, cid):
     return {
         "id": cid, "color": color, "name": localized(item.get("name"), 80, 1),
         "isSystem": False, "guideTab": item.get("guideTab") is True,
+        "navbarTab": item.get("navbarTab") is True,
         "guideDescription": localized(item.get("guideDescription", {}), 2000),
     }
 

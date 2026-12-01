@@ -30,6 +30,7 @@
     charQuery: "",
     movieFilter: "all",
     movieSort: "rating",
+    mediaTypeFilter: "all",
     forumCategory: "all",
     forumSort: "hot",
     activeThreadId: null,
@@ -261,6 +262,20 @@
 
   function populateDynamicSelectors() {
     const cats = getAllCategories();
+    const nav = document.querySelector(".nav-links");
+    const customLinks = state.customCategories.filter((category) => category.navbarTab);
+    nav.querySelectorAll("[data-catalog-category]").forEach((button) => button.remove());
+    for (const category of customLinks) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "nav-btn";
+      button.dataset.view = "movies";
+      button.dataset.catalogCategory = category.id;
+      button.textContent = loc(category.name);
+      nav.insertBefore(button, document.getElementById("adminNavBtn"));
+    }
+    updateActiveNav();
+
 
     // Smart Recommender universe select
     const quizUniv = document.getElementById("quizUniverseSelect");
@@ -335,6 +350,22 @@
     document.getElementById("statThreadsCount").textContent = String(getAllThreads().length);
   }
 
+  function updateActiveNav() {
+    const view = ui.activeView === "home" ? "discover" : ui.activeView;
+    const nav = document.querySelector(".nav-links");
+    const links = Array.from(nav.querySelectorAll("[data-view]"));
+    const matching = links.find((button) => view === "movies" && (
+      button.dataset.catalogCategory === ui.movieFilter || button.dataset.catalogType === ui.mediaTypeFilter
+    ));
+    for (const button of links) {
+      const active = matching ? button === matching :
+        button.dataset.view === view && !button.dataset.catalogCategory && !button.dataset.catalogType;
+      button.classList.toggle("active", active);
+      if (active) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    }
+  }
+
   function switchView(viewName) {
     if (viewName === "admin" && !isAdmin()) {
       showToast(t("adminOnlyWarning"));
@@ -348,10 +379,7 @@
     document.querySelectorAll(".view").forEach((v) => {
       v.classList.toggle("active", v.id === `view-${viewName}`);
     });
-    const activeNav = viewName === "home" ? "discover" : viewName;
-    document.querySelectorAll(".nav-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.view === activeNav);
-    });
+    updateActiveNav();
     if (viewName === "forum" && ui.activeThreadId) {
       openThreadDetail(ui.activeThreadId);
     } else if (viewName === "forum") {
@@ -421,7 +449,7 @@
               <div class="mini-item-meta">
                 ${getCategoryBadgeHtml(m.universe)}
                 <span>★ ${Number(m.rating).toFixed(1)}</span>
-                <span>${m.duration} ${esc(t("minutes"))}</span>
+                <span>${esc(mediaRuntime(m))}</span>
               </div>
             </div>
             <span>→</span>
@@ -683,7 +711,7 @@
           <p class="muted">${esc(loc(category.guideDescription))}</p>
           ${movies.length ? `<div class="home-movies">
             ${movies.map((movie) => `<button class="home-movie" type="button" style="${getPosterStyle(movie)}" data-open-movie="${esc(movie.id)}">
-              <strong>${esc(movie.title)}</strong><small>${esc(movie.year)}</small>
+              <strong>${esc(movie.title)}</strong><small>${esc(mediaLabel(movie))} · ${esc(movie.year)}</small>
             </button>`).join("")}
           </div>` : `<p class="muted">${esc(t("guideCategoryEmpty"))}</p>`}
         </section>`;
@@ -744,12 +772,31 @@
   }
 
   // ---------------- MOVIES & SPOILER-SAFE SUMMARIES ----------------
+  function mediaKind(item) {
+    return item.mediaType === "series" ? "series" : "film";
+  }
+
+  function mediaLabel(item) {
+    return t(mediaKind(item) === "series" ? "mediaSeries" : "mediaFilm");
+  }
+
+  function mediaRuntime(item) {
+    if (mediaKind(item) === "film") return item.duration + " " + t("minutes");
+    return [
+      item.seasons && item.seasons + " " + t("mediaSeasons"),
+      item.episodes && item.episodes + " " + t("mediaEpisodes"),
+      item.duration + " " + t("mediaMinutesPerEpisode")
+    ].filter(Boolean).join(" · ");
+  }
+
   function renderMoviesGrid() {
     populateDynamicSelectors();
+    document.getElementById("mediaTypeFilter").value = ui.mediaTypeFilter;
 
     const q = ui.searchQuery.trim().toLowerCase();
     const wl = getCurrentWatchlist();
     let list = getAllMovies().filter((m) => {
+      if (ui.mediaTypeFilter !== "all" && mediaKind(m) !== ui.mediaTypeFilter) return false;
       if (ui.movieFilter === "saved" && !wl.includes(m.id)) return false;
       if (ui.movieFilter !== "all" && ui.movieFilter !== "saved" && m.universe !== ui.movieFilter) {
         return false;
@@ -790,7 +837,7 @@
               </div>
               <div class="poster-title-wrap">
                 <h3>${esc(m.title)}</h3>
-                <small>${m.year} • ${m.duration} ${esc(t("minutes"))} • ${esc(m.director)}</small>
+                <small>${esc(mediaLabel(m))} • ${m.year} • ${esc(mediaRuntime(m))} • ${esc(m.director)}</small>
               </div>
             </div>
             <div class="movie-card-body">
@@ -876,7 +923,7 @@
           <span class="rating-pill">★ ${Number(m.rating).toFixed(1)} / 10</span>
         </div>
         <h2 style="font-size:1.7rem;margin-bottom:4px">${esc(m.title)} (${m.year})</h2>
-        <p style="color:rgba(255,255,255,0.86);margin:0">${esc(m.director)} • ${m.duration} ${esc(t("minutes"))} ${loc(m.tagline) ? `• <em>"${esc(loc(m.tagline))}"</em>` : ""}</p>
+        <p style="color:rgba(255,255,255,0.86);margin:0">${esc(mediaLabel(m))} • ${esc(m.director)} • ${esc(mediaRuntime(m))} ${loc(m.tagline) ? `• <em>"${esc(loc(m.tagline))}"</em>` : ""}</p>
       </div>
 
       ${
@@ -1243,7 +1290,7 @@
     const movies = getAllMovies().slice(0, 3);
     document.getElementById("homeMoviePicks").innerHTML = movies.map((movie) => `
       <button class="home-movie" type="button" data-open-movie="${esc(movie.id)}" style="${getPosterStyle(movie)}">
-        <small>${esc(movie.year)}</small>
+        <small>${esc(mediaLabel(movie))} · ${esc(movie.year)}</small>
         <strong>${esc(movie.title)}</strong>
       </button>`).join("");
   }
@@ -1558,6 +1605,23 @@
             : ""
         }
         <form id="adminMovieForm" class="stack-form">
+          <div class="form-field">
+            <label for="admMediaType">${esc(t("fieldMediaType"))}</label>
+            <select class="select-input" id="admMediaType">
+              <option value="film">${esc(t("mediaFilm"))}</option>
+              <option value="series" ${editing && mediaKind(editing) === "series" ? "selected" : ""}>${esc(t("mediaSeries"))}</option>
+            </select>
+          </div>
+          <div class="form-row hidden" id="admSeriesFields">
+            <div class="form-field">
+              <label for="admSeasons">${esc(t("fieldSeasonCount"))}</label>
+              <input id="admSeasons" type="number" min="1" max="100000" value="${esc(editing?.seasons || "")}" />
+            </div>
+            <div class="form-field">
+              <label for="admEpisodes">${esc(t("fieldEpisodeCount"))}</label>
+              <input id="admEpisodes" type="number" min="1" max="100000" value="${esc(editing?.episodes || "")}" />
+            </div>
+          </div>
           <div class="form-row">
             <div class="form-field">
               <label for="admTitle">${esc(t("fieldTitle"))}</label>
@@ -1582,7 +1646,7 @@
               <input id="admYear" type="number" min="1920" max="2035" value="${esc(editing ? editing.year : 2024)}" />
             </div>
             <div class="form-field">
-              <label for="admDuration">${esc(t("fieldDuration"))}</label>
+              <label for="admDuration" id="admDurationLabel">${esc(t("fieldDuration"))}</label>
               <input id="admDuration" type="number" min="1" max="500" value="${esc(editing ? editing.duration : 135)}" />
             </div>
             <div class="form-field">
@@ -1709,6 +1773,19 @@
       </div>
     `;
 
+    const typeSelect = container.querySelector("#admMediaType");
+    const duration = container.querySelector("#admDuration");
+    const syncMediaFields = () => {
+      const series = typeSelect.value === "series";
+      container.querySelector("#admSeriesFields").classList.toggle("hidden", !series);
+      container.querySelector("#admDurationLabel").textContent = t(series ? "fieldEpisodeRuntime" : "fieldDuration");
+    };
+    syncMediaFields();
+    typeSelect.addEventListener("change", () => {
+      if (!editing) duration.value = typeSelect.value === "series" ? "45" : "135";
+      syncMediaFields();
+    });
+
     const cancelBtn = document.getElementById("cancelEditMovieBtn");
     if (cancelBtn) {
       cancelBtn.addEventListener("click", () => {
@@ -1746,6 +1823,9 @@
       const catId = document.getElementById("admCategory").value;
 
       const payload = {
+        mediaType: typeSelect.value,
+        seasons: Number(container.querySelector("#admSeasons").value) || null,
+        episodes: Number(container.querySelector("#admEpisodes").value) || null,
         trailerUrl: document.getElementById("admTrailerUrl").value.trim(),
         title,
         universe: catId,
@@ -1804,7 +1884,7 @@
                   (m) => `
                     <tr>
                       <td><strong>${esc(m.title)}</strong><br/><small class="muted">${esc(m.director)}</small></td>
-                      <td>${getCategoryBadgeHtml(m.universe)}</td>
+                      <td>${getCategoryBadgeHtml(m.universe)} <small>${esc(mediaLabel(m))}</small></td>
                       <td>${m.year}</td>
                       <td>★ ${Number(m.rating).toFixed(1)}</td>
                       <td>
@@ -1857,6 +1937,7 @@
               <input id="catColorInput" type="color" value="${esc(editing?.color || "#10b981")}" />
             </div>
             <label class="checkbox-row"><input type="checkbox" id="catGuideTab" ${editing?.guideTab ? "checked" : ""} /> ${esc(t("showGuideCategory"))}</label>
+            <label class="checkbox-row"><input type="checkbox" id="catNavbarTab" ${editing?.navbarTab ? "checked" : ""} /> ${esc(t("showNavbarCategory"))}</label>
             <label for="catGuideTr">${esc(t("guideDescriptionTr"))}</label>
             <textarea id="catGuideTr" rows="2" maxlength="2000">${esc(editing?.guideDescription?.tr || "")}</textarea>
             <label for="catGuideEn">${esc(t("guideDescriptionEn"))}</label>
@@ -1908,7 +1989,7 @@
       const tr = document.getElementById("catGuideTr").value.trim();
       const en = document.getElementById("catGuideEn").value.trim() || tr;
       const guideTab = document.getElementById("catGuideTab").checked;
-      if (!(await action("category", { id: editing?.id, name: { tr: nameTr, en: nameEn }, color, guideTab, guideDescription: { tr, en } }))) return;
+      if (!(await action("category", { id: editing?.id, name: { tr: nameTr, en: nameEn }, color, guideTab, navbarTab: document.getElementById("catNavbarTab").checked, guideDescription: { tr, en } }))) return;
       populateDynamicSelectors();
       showToast(t("toastCategoryAdded"));
       renderAdminCategories(container);
@@ -2045,7 +2126,7 @@
     const movies = getAllMovies();
     select.innerHTML =
       `<option value="">${esc(t("topicMovieNone"))}</option>` +
-      movies.map((m) => `<option value="${esc(m.id)}">${esc(m.title)} (${m.year})</option>`).join("");
+      movies.map((m) => `<option value="${esc(m.id)}">${esc(m.title)} (${m.year}) · ${esc(mediaLabel(m))}</option>`).join("");
 
     if (preselectedMovieId) {
       select.value = preselectedMovieId;
@@ -2116,17 +2197,27 @@
       if (Math.abs(dx) >= 40) stepHomeSlider(dx < 0 ? 1 : -1);
     }, { passive: true });
 
-    document.querySelectorAll(".nav-btn").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        try {
-          await refreshState();
-          updateHeader();
-          populateDynamicSelectors();
-        } catch {
-          showToast(t("serverError"));
-        }
-        switchView(btn.dataset.view);
-      });
+    let navRequest = 0;
+    document.querySelector(".nav-links").addEventListener("click", async (event) => {
+      const button = event.target.closest("button[data-view]");
+      if (!button) return;
+      const { view, catalogCategory, catalogType } = button.dataset;
+      const request = ++navRequest;
+      try {
+        await refreshState();
+        if (request !== navRequest) return;
+        updateHeader();
+      } catch {
+        if (request !== navRequest) return;
+        showToast(t("serverError"));
+      }
+      if (view === "movies") {
+        ui.movieFilter = state.customCategories.some((category) => category.id === catalogCategory) ? catalogCategory : "all";
+        ui.mediaTypeFilter = catalogType || "all";
+        ui.searchQuery = "";
+        document.getElementById("globalSearchInput").value = "";
+      }
+      switchView(view);
     });
 
     document.querySelectorAll("[data-jump-view]").forEach((btn) => {
@@ -2175,6 +2266,10 @@
       renderMoviesGrid();
     });
 
+    document.getElementById("mediaTypeFilter").addEventListener("change", (event) => {
+      ui.mediaTypeFilter = event.target.value;
+      renderMoviesGrid();
+    });
     document.getElementById("movieSortSelect").addEventListener("change", (e) => {
       ui.movieSort = e.target.value;
       renderMoviesGrid();

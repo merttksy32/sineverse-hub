@@ -27,6 +27,7 @@
         <button class="nav-btn active" data-view="discover" data-i18n="navDiscover" type="button">Keşfet</button>
         <button class="nav-btn" data-view="universes" data-i18n="navUniverses" type="button">Marvel &amp; DC Rehberi</button>
         <button class="nav-btn" data-view="movies" data-i18n="navMovies" type="button">Öneriler &amp; Özetler</button>
+        <button class="nav-btn" data-view="movies" data-catalog-type="series" data-i18n="navSeries" type="button">Diziler</button>
         <button class="nav-btn" data-view="updates" data-i18n="navUpdates" type="button">Güncel</button>
         <button class="nav-btn" data-view="gallery" data-i18n="navGallery" type="button">Galeri</button>
         <button class="nav-btn" data-view="forum" data-i18n="navForum" type="button">Tartışma Forumu</button>
@@ -214,6 +215,12 @@
         <aside class="panel catalog-filters">
           <h2 data-i18n="filterHeading">Filtreler</h2>
           <div class="filter-pills" id="movieFilterPills"></div>
+          <label for="mediaTypeFilter" data-i18n="fieldMediaType">Yapım türü</label>
+          <select id="mediaTypeFilter" class="select-input">
+            <option value="all" data-i18n="mediaAll">Film ve diziler</option>
+            <option value="film" data-i18n="mediaFilm">Film</option>
+            <option value="series" data-i18n="mediaSeries">Dizi</option>
+          </select>
           <label for="movieSortSelect" data-i18n="sortHeading">Sırala</label>
           <select id="movieSortSelect" class="select-input">
             <option value="rating" data-i18n="sortRating">Puana Göre</option>
