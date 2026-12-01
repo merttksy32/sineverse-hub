@@ -9,8 +9,8 @@
   --muted: #98a2b8;
   --marvel: #e62429;
   --marvel-soft: rgba(230, 36, 41, 0.16);
-  --dc: #0476f2;
-  --dc-soft: rgba(4, 118, 242, 0.16);
+  --dc: #eaa44e;
+  --dc-soft: rgba(255, 170, 73, 0.16);
   --gold: #f5b942;
   --gold-soft: rgba(245, 185, 66, 0.16);
   --green: #22c55e;
@@ -145,7 +145,7 @@ button, input, select, textarea {
 }
 
 .nav-btn.active {
-  background: linear-gradient(135deg, rgba(230, 36, 41, 0.25), rgba(4, 118, 242, 0.25));
+  background: linear-gradient(135deg, rgba(230, 36, 41, 0.25), rgba(255, 170, 73, 0.25));
   color: #fff;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
@@ -319,7 +319,7 @@ button, input, select, textarea {
 }
 
 .btn-secondary {
-  background: linear-gradient(135deg, var(--dc), #0256b3);
+  background: linear-gradient(135deg, var(--dc), #a74d22);
   color: #fff;
 }
 
@@ -671,7 +671,7 @@ button, input, select, textarea {
 .badge-dc {
   background: var(--dc-soft);
   color: #6ab0ff;
-  border: 1px solid rgba(4, 118, 242, 0.35);
+  border: 1px solid rgba(255, 170, 73, 0.35);
 }
 
 .badge-cinema,
@@ -734,7 +734,7 @@ button, input, select, textarea {
 }
 
 .guide-hero.dc {
-  background: linear-gradient(135deg, rgba(4, 118, 242, 0.18), rgba(17, 21, 33, 0.95));
+  background: linear-gradient(135deg, rgba(255, 170, 73, 0.18), rgba(17, 21, 33, 0.95));
 }
 
 .guide-grid {
@@ -1816,7 +1816,7 @@ button, input, select, textarea {
 
 .member-gate-box {
   border: 1px solid rgba(245, 185, 66, 0.4);
-  background: linear-gradient(135deg, rgba(245, 185, 66, 0.08), rgba(4, 118, 242, 0.08));
+  background: linear-gradient(135deg, rgba(245, 185, 66, 0.08), rgba(255, 170, 73, 0.08));
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1838,4 +1838,83 @@ button, input, select, textarea {
   .catalog-layout { grid-template-columns: 1fr; grid-template-areas: "filters" "movies"; }
   .catalog-filters { justify-self: end; width: 100%; }
   .topbar-actions { max-width: 100%; }
+}
+
+/* SineComic visual refresh */
+:root {
+  --bg: #101015;
+  --surface: #191820;
+  --surface-2: #22212b;
+  --surface-3: #30303d;
+  --border: #ffffff15;
+  --border-strong: #ffffff30;
+  --text: #faf7fa;
+  --muted: #b6b0c0;
+  --gold: #f3ba76;
+  --dc: #ffb659;
+  --marvel: #f34867;
+}
+
+html { background: var(--bg); }
+body,
+:root[data-theme="light"] body {
+  background: linear-gradient(var(--page-photo-veil, #101015d6), var(--bg) min(85vh, 720px)),
+    url("/cinema-background.webp") center top / max(100vw, 860px) auto no-repeat, var(--bg);
+}
+
+:root[data-theme="light"] {
+  --page-photo-veil: #f4f1f1db;
+}
+
+.topbar { background: #131219e8; }
+.nav-links { border-radius: 16px; }
+.nav-btn.active { background: var(--surface-3); }
+.btn-primary,
+#openAuthBtn { background: #df3154; color: white; }
+.btn-primary:hover,
+#openAuthBtn:hover { background: #b91e42; }
+
+#view-home .home-hero {
+  display: flex;
+  align-items: center;
+  min-height: clamp(320px, 48vw, 515px);
+  isolation: auto;
+  padding: clamp(26px, 6vw, 82px);
+  background: linear-gradient(90deg, #150f1af5 4%, #170e1cca 44%, #170e1c44 100%),
+    url("/cinema-background.webp") 65% 62% / cover;
+  border: 1px solid #ffffff25;
+  border-radius: clamp(16px, 3vw, 32px);
+  box-shadow: 0 28px 60px #09060c4d;
+}
+#view-home .home-hero::before { display: none; }
+#view-home .home-hero h1 {
+  font-size: clamp(2.6rem, 8vw, 6.3rem);
+  letter-spacing: -.055em;
+}
+#view-home .home-hero p { max-width: 44ch; color: #eee5ee; }
+#view-home .home-hero .btn-ghost { background: #16101ab8; border-color: #ffffff45; }
+#view-home .home-hero .btn-ghost:hover { background: #302638; }
+
+.home-featured { margin: clamp(24px, 4vw, 42px) 0 24px; }
+.home-featured h2 { margin: 0 0 14px; font-size: clamp(1.35rem, 3vw, 2rem); }
+.home-featured .home-movies {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(8px, 2vw, 16px);
+}
+.home-featured .home-movie {
+  min-height: clamp(100px, 16vw, 165px);
+  border-radius: 16px;
+}
+.home-featured .home-movie:first-child { grid-column: auto; }
+.home-featured .home-movie:hover { border-color: #f982a1; }
+#view-home .home-slider-wrap { margin: 0 0 24px; }
+:is(button, a, input, select, textarea):focus-visible { outline: 2px solid #f4a0b7; outline-offset: 3px; }
+
+@media (max-width: 560px) {
+  #view-home .home-hero {
+    background-position: center, 62% center;
+    background-image: linear-gradient(90deg, #150f1aeb, #170e1ca1), url("/cinema-background.webp");
+  }
+  .home-featured .home-movies { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-featured .home-movie:first-child { grid-column: span 2; }
 }

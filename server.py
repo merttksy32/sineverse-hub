@@ -32,6 +32,7 @@ SEED = json.loads((ROOT / "seed-index.json").read_text(encoding="utf-8"))
 PUBLIC = {
     "/": ("index.html", "text/html"),
     "/index.html": ("index.html", "text/html"),
+    "/cinema-background.webp": ("cinema-background.webp", "image/webp"),
     "/styles.css": ("styles.css", "text/css"),
     "/marvel-background.webp": ("marvel-background.webp", "image/webp"),
     **{f"/{name}.js": (f"{name}.js", "text/javascript") for name in ("app", "data", "i18n")},

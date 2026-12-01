@@ -337,14 +337,15 @@
       return;
     }
     if (!getCurrentUser() && (viewName === "discover" || viewName === "dashboard")) {
-  viewName = "home";
+      viewName = "home";
     }
     ui.activeView = viewName;
     document.querySelectorAll(".view").forEach((v) => {
       v.classList.toggle("active", v.id === `view-${viewName}`);
     });
+    const activeNav = viewName === "home" ? "discover" : viewName;
     document.querySelectorAll(".nav-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.view === viewName);
+      btn.classList.toggle("active", btn.dataset.view === activeNav);
     });
     if (viewName === "forum" && ui.activeThreadId) {
       openThreadDetail(ui.activeThreadId);
@@ -1959,7 +1960,6 @@
   // ---------------- EVENT WIRING ----------------
   function bindEvents() {
     document.getElementById("brandBtn").addEventListener("click", startView);
-    document.getElementById("homeRegister").addEventListener("click", () => openAuthModal("register"));
     document.getElementById("dashboardList").addEventListener("click", openWatchlistModal);
 
     document.getElementById("homeSliderPrev").addEventListener("click", () => stepHomeSlider(-1));
